@@ -16,11 +16,6 @@ export const PositionsPage: React.FC = () => {
 
   const [tab, setTab] = useState<"open" | "closed" | "transactions">("open");
 
-  const winRate =
-    sessionStats.totalTrades > 0
-      ? ((sessionStats.wins / sessionStats.totalTrades) * 100).toFixed(1)
-      : "0.0";
-
   return (
     <div className="flex-1 overflow-y-auto thin-scrollbar p-4 sm:p-6 pb-24 md:pb-8">
       <div className="max-w-4xl mx-auto space-y-5">
@@ -54,7 +49,7 @@ export const PositionsPage: React.FC = () => {
         </div>
 
         {/* Summary Strip */}
-        <div className="grid grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5">
           <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
             <div className="text-[11px] text-[var(--text-muted)]">Session P/L</div>
             <div
@@ -63,12 +58,6 @@ export const PositionsPage: React.FC = () => {
               }`}
             >
               {sessionStats.netPL >= 0 ? "+" : "-"}${Math.abs(sessionStats.netPL).toFixed(2)}
-            </div>
-          </div>
-          <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">
-            <div className="text-[11px] text-[var(--text-muted)]">Win Rate</div>
-            <div className="font-mono-num text-[16px] sm:text-[18px] font-bold text-[var(--text-primary)] mt-0.5">
-              {winRate}%
             </div>
           </div>
           <div className="p-3 rounded-xl bg-[var(--bg-card)] border border-[var(--border-main)]">

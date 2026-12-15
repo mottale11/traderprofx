@@ -303,13 +303,15 @@ export const MobileTradingView: React.FC = () => {
           <span className="text-[var(--text-muted)]">
             LAST {sessionStats.totalTrades}T · {sessionStats.wins}W · {sessionStats.losses}L
           </span>
-          <span
-            className={`font-bold ${
-              sessionStats.netPL >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"
-            }`}
-          >
-            {sessionStats.netPL >= 0 ? "+" : "-"}${Math.abs(sessionStats.netPL).toFixed(2)}
-          </span>
+          <div className="flex items-center gap-2">
+            <span
+              className={`font-bold ${
+                sessionStats.netPL >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"
+              }`}
+            >
+              {sessionStats.netPL >= 0 ? "+" : "-"}${Math.abs(sessionStats.netPL).toFixed(2)}
+            </span>
+          </div>
         </div>
 
         {/* Active Auto Banner */}

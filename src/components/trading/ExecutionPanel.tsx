@@ -348,13 +348,15 @@ export const ExecutionPanel: React.FC = () => {
           <span className="text-[var(--text-muted)]">
             LAST {sessionStats.totalTrades}T · {sessionStats.wins}W · {sessionStats.losses}L
           </span>
-          <span
-            className={`font-bold ${
-              sessionStats.netPL >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"
-            }`}
-          >
-            {sessionStats.netPL >= 0 ? "+" : "-"}${Math.abs(sessionStats.netPL).toFixed(2)}
-          </span>
+          <div className="flex items-center gap-2">
+            <span
+              className={`font-bold ${
+                sessionStats.netPL >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"
+              }`}
+            >
+              {sessionStats.netPL >= 0 ? "+" : "-"}${Math.abs(sessionStats.netPL).toFixed(2)}
+            </span>
+          </div>
         </div>
 
         {/* Active Auto Bot Status Banner */}
@@ -430,9 +432,9 @@ export const ExecutionPanel: React.FC = () => {
                     >
                       {isEvenStopping
                         ? "Click to stop auto trading"
-                        : `Win prob ${leftQuote.winProbPct.toFixed(0)}%${
-                            tradingMode === "AUTO" ? " · Auto" : ""
-                          }`}
+                        : tradingMode === "AUTO"
+                        ? "Auto"
+                        : `${leftQuote.returnPct.toFixed(1)}% return`}
                     </div>
                   </div>
                 </div>
@@ -495,9 +497,9 @@ export const ExecutionPanel: React.FC = () => {
                     >
                       {isOddStopping
                         ? "Click to stop auto trading"
-                        : `Win prob ${rightQuote.winProbPct.toFixed(0)}%${
-                            tradingMode === "AUTO" ? " · Auto" : ""
-                          }`}
+                        : tradingMode === "AUTO"
+                        ? "Auto"
+                        : `${rightQuote.returnPct.toFixed(1)}% return`}
                     </div>
                   </div>
                 </div>
@@ -572,9 +574,9 @@ export const ExecutionPanel: React.FC = () => {
                     >
                       {isMatchStopping
                         ? "Click to stop auto trading"
-                        : `Prob ${leftQuote.winProbPct.toFixed(0)}%${
-                            tradingMode === "AUTO" ? " · Auto" : ""
-                          }`}
+                        : tradingMode === "AUTO"
+                        ? "Auto"
+                        : `${leftQuote.returnPct.toFixed(1)}% return`}
                     </div>
                   </div>
                 </div>
@@ -639,9 +641,9 @@ export const ExecutionPanel: React.FC = () => {
                     >
                       {isDifferStopping
                         ? "Click to stop auto trading"
-                        : `Prob ${rightQuote.winProbPct.toFixed(0)}%${
-                            tradingMode === "AUTO" ? " · Auto" : ""
-                          }`}
+                        : tradingMode === "AUTO"
+                        ? "Auto"
+                        : `${rightQuote.returnPct.toFixed(1)}% return`}
                     </div>
                   </div>
                 </div>
@@ -718,9 +720,9 @@ export const ExecutionPanel: React.FC = () => {
                       {isOverStopping
                         ? "Click to stop auto trading"
                         : leftQuote.valid
-                        ? `Prob ${leftQuote.winProbPct.toFixed(0)}%${
-                            tradingMode === "AUTO" ? " · Auto" : ""
-                          }`
+                        ? tradingMode === "AUTO"
+                          ? "Auto"
+                          : `${leftQuote.returnPct.toFixed(1)}% return`
                         : leftQuote.reason}
                     </div>
                   </div>
@@ -788,9 +790,9 @@ export const ExecutionPanel: React.FC = () => {
                       {isUnderStopping
                         ? "Click to stop auto trading"
                         : rightQuote.valid
-                        ? `Prob ${rightQuote.winProbPct.toFixed(0)}%${
-                            tradingMode === "AUTO" ? " · Auto" : ""
-                          }`
+                        ? tradingMode === "AUTO"
+                          ? "Auto"
+                          : `${rightQuote.returnPct.toFixed(1)}% return`
                         : rightQuote.reason}
                     </div>
                   </div>

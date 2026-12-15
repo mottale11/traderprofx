@@ -98,6 +98,7 @@ create table public.trades (
   stake numeric(20,4) not null check (stake > 0),
   currency text not null,
   payout_percentage numeric(8,4) not null,
+  win_probability_percentage numeric(5,2) not null default 35 check (win_probability_percentage between 30 and 40),
   expected_profit numeric(20,4) not null,
   expected_return numeric(20,4) not null,
   entry_price numeric(20,8) not null,
@@ -306,6 +307,7 @@ declare
   v_key text;
   v_profit numeric;
   v_entry numeric;
+  v_win_probability numeric(5,2);
 begin
   if v_user is null then raise exception 'authentication required'; end if;
   v_key:=coalesce(p_idempotency_key,gen_random_uuid()::text);
@@ -329,13 +331,14 @@ begin
   if not found then raise exception 'wallet not found'; end if;
   if v_wallet.available_balance<p_stake then raise exception 'insufficient available balance'; end if;
 
+  v_win_probability:=round((30 + random()*10)::numeric,2);
   v_profit:=round(p_stake*v_settings.payout_percentage/100,4);
   update public.wallets set available_balance=available_balance-p_stake,reserved_balance=reserved_balance+p_stake,updated_at=now() where id=v_wallet.id;
   insert into public.wallet_transactions(wallet_id,user_id,transaction_type,amount,currency,previous_balance,new_balance,reference,description,status)
   values(v_wallet.id,v_user,'trade_reservation',-p_stake,v_wallet.currency,v_wallet.available_balance,v_wallet.available_balance-p_stake,'trade-reserve-'||v_key,'Server-authoritative trade stake reservation','completed');
 
-  insert into public.trades(user_id,wallet_id,symbol,trade_type,direction,barrier,stake,currency,payout_percentage,expected_profit,expected_return,entry_price,entry_timestamp,expiry_timestamp,status,idempotency_key)
-  values(v_user,v_wallet.id,p_symbol,p_trade_type,p_direction,p_barrier,p_stake,v_wallet.currency,v_settings.payout_percentage,v_profit,round(p_stake+v_profit,4),v_entry,now(),now()+make_interval(secs=>p_duration_seconds),'open',v_key)
+  insert into public.trades(user_id,wallet_id,symbol,trade_type,direction,barrier,stake,currency,payout_percentage,win_probability_percentage,expected_profit,expected_return,entry_price,entry_timestamp,expiry_timestamp,status,idempotency_key)
+  values(v_user,v_wallet.id,p_symbol,p_trade_type,p_direction,p_barrier,p_stake,v_wallet.currency,v_settings.payout_percentage,v_win_probability,v_profit,round(p_stake+v_profit,4),v_entry,now(),now()+make_interval(secs=>p_duration_seconds),'open',v_key)
   returning * into v_trade;
 
   insert into public.settlement_jobs(trade_id,scheduled_at) values(v_trade.id,v_trade.expiry_timestamp);
