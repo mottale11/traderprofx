@@ -1,0 +1,6 @@
+{
+  "name": "PalOption",
+  "description": "PalOption Midnight Gold financial trading terminal for synthetic volatility indices, digit contracts, portfolio management, and AI market analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

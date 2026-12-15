@@ -1,0 +1,28 @@
+project_id = "traderprofx"
+
+[api]
+enabled = true
+
+[auth]
+enabled = true
+
+[functions.mpesa-callback]
+verify_jwt = false
+
+[functions.initiate-deposit]
+verify_jwt = false
+
+[functions.get-deposit-status]
+verify_jwt = false
+
+[functions.place-trade]
+verify_jwt = false
+
+[functions.request-withdrawal]
+verify_jwt = false
+
+[functions.settle-trade]
+verify_jwt = false
+
+[functions.market-data-health]
+verify_jwt = false

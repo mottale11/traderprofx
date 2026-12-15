@@ -1,0 +1,179 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Light Theme — Traderprofx Refined Gold */
+  --gold-primary: #D9A91F;
+  --gold-hover: #C69817;
+  --gold-pressed: #B38710;
+  --gold-soft: #B88B14;
+  --gold-tint: rgba(217, 169, 31, 0.12);
+  --gold-border: rgba(217, 169, 31, 0.35);
+
+  --bg-main: #F5F6F8;
+  --bg-secondary: #ECEFF3;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #E3E7EE;
+  --bg-input: #F8F9FB;
+
+  --border-main: #E0E4EA;
+  --border-subtle: #EAECEF;
+
+  --text-primary: #171B22;
+  --text-secondary: #525B6C;
+  --text-muted: #697386;
+
+  --success: #138B62;
+  --success-hover: #0F7653;
+  --success-bg: #E7F5EF;
+  --success-border: rgba(19, 139, 98, 0.28);
+
+  --danger: #D94C5C;
+  --danger-hover: #C03D4C;
+  --danger-bg: #FCECEE;
+  --danger-border: rgba(217, 76, 92, 0.28);
+
+  --warning: #C98216;
+  --info: #2B7BC4;
+
+  --chart-grid: rgba(23, 27, 34, 0.06);
+  --chart-line: #C69817;
+  --chart-fill-top: rgba(217, 169, 31, 0.18);
+  --chart-fill-bottom: rgba(217, 169, 31, 0.0);
+  --chart-crosshair: rgba(23, 27, 34, 0.28);
+}
+
+.dark {
+  /* Default Theme — Traderprofx Premium Midnight Gold */
+  --gold-primary: #F5C542;
+  --gold-hover: #FFD65A;
+  --gold-pressed: #DDAF28;
+  --gold-soft: #E8C66A;
+  --gold-tint: rgba(245, 197, 66, 0.12);
+  --gold-border: rgba(245, 197, 66, 0.35);
+
+  --bg-main: #111318;
+  --bg-secondary: #151922;
+  --bg-card: #1B1F27;
+  --bg-elevated: #222833;
+  --bg-input: #161B24;
+
+  --border-main: #2B323E;
+  --border-subtle: #252B35;
+
+  --text-primary: #F5F6F8;
+  --text-secondary: #A0A8B5;
+  --text-muted: #707988;
+
+  --success: #22C58B;
+  --success-hover: #28D99B;
+  --success-bg: #142B25;
+  --success-border: rgba(34, 197, 139, 0.3);
+
+  --danger: #F06473;
+  --danger-hover: #F57B88;
+  --danger-bg: #321E25;
+  --danger-border: rgba(240, 100, 115, 0.3);
+
+  --warning: #E9A83A;
+  --info: #61A9EA;
+
+  --chart-grid: rgba(245, 246, 248, 0.05);
+  --chart-line: #F5C542;
+  --chart-fill-top: rgba(245, 197, 66, 0.16);
+  --chart-fill-bottom: rgba(245, 197, 66, 0.0);
+  --chart-crosshair: rgba(245, 246, 248, 0.25);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-main);
+    color: var(--text-primary);
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: 0.005em;
+    overflow-x: hidden;
+  }
+
+  .dark body {
+    letter-spacing: 0.01em;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+}
+
+.font-mono-num {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 0;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 0;
+}
+
+/* Subtle custom scrollbars */
+.thin-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--border-main);
+  border-radius: 9999px;
+}
+
+.thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Safe area padding helper for mobile bottom nav */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@keyframes digit-halo-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.16);
+  }
+}
+
+.digit-halo-active {
+  animation: digit-halo-pulse 1.3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
