@@ -150,6 +150,7 @@ $$;
 grant execute on function public.process_withdrawal(uuid,text,text,text) to authenticated;
 
 grant usage on schema public to anon,authenticated;
+grant select on public.admin_users to authenticated;
 grant select on public.market_symbols,public.trade_settings,public.market_ticks to anon,authenticated;
 grant select,insert,update on public.profiles to authenticated;
 grant select on public.wallets,public.wallet_transactions,public.trades,public.trade_results to authenticated;

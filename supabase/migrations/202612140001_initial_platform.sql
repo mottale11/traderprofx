@@ -81,7 +81,7 @@ create table public.trade_settings (
   enabled_trade_types text[] not null default array['rise_fall','higher_lower'],
   enabled_durations integer[] not null default array[5,10,30,60,300,900],
   tie_policy text not null default 'refund',
-  trading_enabled boolean not null default false,
+  trading_enabled boolean not null default true,
   feed_freshness_seconds integer not null default 10,
   updated_at timestamptz not null default now()
 );

@@ -301,13 +301,8 @@ export const AdminLoginPage: React.FC<{ onAuthenticated: () => void }> = ({ onAu
     client.auth.getSession().then(async ({ data }) => {
       const session = data.session;
       if (!session || !active) return;
-      const { data: admin } = await client
-        .from("admin_users")
-        .select("id")
-        .eq("user_id", session.user.id)
-        .eq("is_active", true)
-        .maybeSingle();
-      if (admin && active) onAuthenticated();
+      const { data: admin, error } = await client.rpc("is_admin");
+      if (!error && admin === true && active) onAuthenticated();
     });
     return () => {
       active = false;
@@ -336,15 +331,9 @@ export const AdminLoginPage: React.FC<{ onAuthenticated: () => void }> = ({ onAu
       if (signInError) throw signInError;
       if (!data.user) throw new Error("Administrator sign-in did not create a session.");
 
-      const { data: admin, error: adminError } = await supabase
-        .from("admin_users")
-        .select("id,role,is_active")
-        .eq("user_id", data.user.id)
-        .eq("is_active", true)
-        .maybeSingle();
-
+      const { data: isAdmin, error: adminError } = await supabase.rpc("is_admin");
       if (adminError) throw adminError;
-      if (!admin) {
+      if (isAdmin !== true) {
         await supabase.auth.signOut();
         throw new Error("This account does not have administrator access.");
       }

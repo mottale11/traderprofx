@@ -84,7 +84,7 @@ create table public.trade_settings (
   enabled_trade_types text[] not null default array['rise_fall','higher_lower'],
   enabled_durations integer[] not null default array[5,10,30,60,300,900],
   tie_policy text not null default 'refund',
-  trading_enabled boolean not null default false,
+  trading_enabled boolean not null default true,
   feed_freshness_seconds integer not null default 10,
   updated_at timestamptz not null default now()
 );
@@ -945,6 +945,7 @@ $$;
 grant execute on function public.process_withdrawal(uuid,text,text,text) to authenticated;
 
 grant usage on schema public to anon,authenticated;
+grant select on public.admin_users to authenticated;
 grant select on public.market_symbols,public.trade_settings,public.market_ticks to anon,authenticated;
 grant select,insert,update on public.profiles to authenticated;
 grant select on public.wallets,public.wallet_transactions,public.trades,public.trade_results to authenticated;
