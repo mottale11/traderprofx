@@ -282,179 +282,183 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
+  const syncAccountData = useCallback(async (isActive: () => boolean = () => true) => {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) return;
+
+    const sessionResult = await client.auth.getSession();
+    const userId = sessionResult.data.session?.user.id;
+    if (!isActive()) return;
+
+    setIsAuthenticated(Boolean(userId));
+    if (!userId) return;
+
+    const [profileResult, walletResult, tradesResult, ledgerResult, notificationsResult] =
+      await Promise.all([
+        client.from("profiles").select("*").eq("id", userId).maybeSingle(),
+        client.from("wallets").select("*").eq("user_id", userId).maybeSingle(),
+        client
+          .from("trades")
+          .select("*")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(200),
+        client
+          .from("wallet_transactions")
+          .select("*")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(200),
+        client
+          .from("notifications")
+          .select("*")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(100),
+      ]);
+
+    if (!isActive()) return;
+
+    if (profileResult.data) {
+      const profile = profileResult.data;
+      const name = profile.full_name?.trim() || "Trader";
+      const email = profile.email || sessionResult.data.session?.user.email || "";
+      setUser((prev) => ({
+        ...prev,
+        name,
+        email,
+        maskedEmail: email.includes("@")
+          ? `${email.slice(0, 2)}***@${email.split("@")[1]}`
+          : "",
+        country: prev.country,
+        currency: walletResult.data?.currency || prev.currency,
+        phone: profile.phone_number || "",
+        kycStatus:
+          profile.verification_status === "verified"
+            ? "Verified"
+            : profile.verification_status === "pending"
+              ? "Pending Review"
+              : "Unverified",
+      }));
+    }
+
+    if (walletResult.data) {
+      const balance = Number(walletResult.data.available_balance ?? 0);
+      setRealBalance(Number.isFinite(balance) ? balance : 0);
+    } else {
+      setRealBalance(0);
+    }
+
+    const tradeRows = tradesResult.data ?? [];
+    setPositions(
+      tradeRows.map((row) => ({
+        id: row.id,
+        instrumentSymbol: row.symbol,
+        instrumentName: row.symbol,
+        category: row.trade_type === "higher_lower"
+          ? "over_under"
+          : "even_odd",
+        direction: row.direction === "rise"
+          ? "EVEN"
+          : row.direction === "fall"
+            ? "ODD"
+            : row.direction === "higher"
+              ? "OVER"
+              : "UNDER",
+        barrierDigit: row.barrier == null ? undefined : Number(row.barrier),
+        accountType: "real",
+        stake: Number(row.stake),
+        payout: Number(row.expected_return),
+        returnPct: Number(row.payout_percentage),
+        entryPrice: String(row.entry_price),
+        entryDigit: Number(String(row.entry_price).at(-1) ?? 0),
+        entryTime: new Date(row.entry_timestamp).getTime(),
+        ticksDuration: Math.max(
+          1,
+          Math.round(
+            (new Date(row.expiry_timestamp).getTime() -
+              new Date(row.entry_timestamp).getTime()) /
+              1000,
+          ),
+        ),
+        ticksRemaining: row.status === "open" || row.status === "pending"
+          ? Math.max(
+              0,
+              Math.ceil(
+                (new Date(row.expiry_timestamp).getTime() - Date.now()) / 1000,
+              ),
+            )
+          : 0,
+        exitPrice: row.settlement_price == null ? undefined : String(row.settlement_price),
+        exitTime: row.settlement_timestamp
+          ? new Date(row.settlement_timestamp).getTime()
+          : undefined,
+        status: row.status === "won"
+          ? "won"
+          : row.status === "lost"
+            ? "lost"
+            : "open",
+        profitLoss: Number(row.profit_loss ?? 0),
+      })),
+    );
+
+    const ledgerRows = ledgerResult.data ?? [];
+    setTransactions(
+      ledgerRows.map((row) => {
+        const amount = Number(row.amount);
+        const type =
+          row.transaction_type === "deposit"
+            ? "deposit"
+            : row.transaction_type === "withdrawal_reservation" ||
+                row.transaction_type === "withdrawal_reversal"
+              ? "withdrawal"
+              : row.transaction_type === "trade_reservation"
+                ? "trade_stake"
+                : "trade_payout";
+        return {
+          id: row.id,
+          type,
+          accountType: "real",
+          amount,
+          balanceAfter: Number(row.new_balance),
+          method: row.description || undefined,
+          reference: row.reference,
+          status: row.status === "completed"
+            ? "completed"
+            : row.status === "failed"
+              ? "failed"
+              : "pending",
+          timestamp: new Date(row.created_at).getTime(),
+          description: row.description || row.transaction_type,
+        };
+      }),
+    );
+
+    const notificationRows = notificationsResult.data ?? [];
+    setNotifications(
+      notificationRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        message: row.message,
+        type: row.notification_type === "trade"
+          ? "info"
+          : row.notification_type === "deposit"
+            ? "success"
+            : "warning",
+        timestamp: new Date(row.created_at).getTime(),
+        read: row.is_read,
+      })),
+    );
+  }, []);
+
   useEffect(() => {
     const client = supabase;
     if (!isSupabaseConfigured || !client) return;
 
     let active = true;
+    const isActive = () => active;
 
-    const loadDatabase = async () => {
-      const sessionResult = await client.auth.getSession();
-      const userId = sessionResult.data.session?.user.id;
-      if (!active) return;
-
-      setIsAuthenticated(Boolean(userId));
-      if (!userId) return;
-
-      const [profileResult, walletResult, tradesResult, ledgerResult, notificationsResult] =
-        await Promise.all([
-          client.from("profiles").select("*").eq("id", userId).maybeSingle(),
-          client.from("wallets").select("*").eq("user_id", userId).maybeSingle(),
-          client
-            .from("trades")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .limit(200),
-          client
-            .from("wallet_transactions")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .limit(200),
-          client
-            .from("notifications")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .limit(100),
-        ]);
-
-      if (!active) return;
-
-      if (profileResult.data) {
-        const profile = profileResult.data;
-        const name = profile.full_name?.trim() || "Trader";
-        const email = profile.email || sessionResult.data.session?.user.email || "";
-        setUser((prev) => ({
-          ...prev,
-          name,
-          email,
-          maskedEmail: email.includes("@")
-            ? `${email.slice(0, 2)}***@${email.split("@")[1]}`
-            : "",
-          country: prev.country,
-          currency: walletResult.data?.currency || prev.currency,
-          phone: profile.phone_number || "",
-          kycStatus:
-            profile.verification_status === "verified"
-              ? "Verified"
-              : profile.verification_status === "pending"
-                ? "Pending Review"
-                : "Unverified",
-        }));
-      }
-
-      if (walletResult.data) {
-        const balance = Number(walletResult.data.available_balance ?? 0);
-        setRealBalance(Number.isFinite(balance) ? balance : 0);
-      } else {
-        setRealBalance(0);
-      }
-
-      const tradeRows = tradesResult.data ?? [];
-      setPositions(
-        tradeRows.map((row) => ({
-          id: row.id,
-          instrumentSymbol: row.symbol,
-          instrumentName: row.symbol,
-          category: row.trade_type === "higher_lower"
-            ? "over_under"
-            : "even_odd",
-          direction: row.direction === "rise"
-            ? "EVEN"
-            : row.direction === "fall"
-              ? "ODD"
-              : row.direction === "higher"
-                ? "OVER"
-                : "UNDER",
-          barrierDigit: row.barrier == null ? undefined : Number(row.barrier),
-          accountType: "real",
-          stake: Number(row.stake),
-          payout: Number(row.expected_return),
-          returnPct: Number(row.payout_percentage),
-          entryPrice: String(row.entry_price),
-          entryDigit: Number(String(row.entry_price).at(-1) ?? 0),
-          entryTime: new Date(row.entry_timestamp).getTime(),
-          ticksDuration: Math.max(
-            1,
-            Math.round(
-              (new Date(row.expiry_timestamp).getTime() -
-                new Date(row.entry_timestamp).getTime()) /
-                1000,
-            ),
-          ),
-          ticksRemaining: row.status === "open" || row.status === "pending"
-            ? Math.max(
-                0,
-                Math.ceil(
-                  (new Date(row.expiry_timestamp).getTime() - Date.now()) / 1000,
-                ),
-              )
-            : 0,
-          exitPrice: row.settlement_price == null ? undefined : String(row.settlement_price),
-          exitTime: row.settlement_timestamp
-            ? new Date(row.settlement_timestamp).getTime()
-            : undefined,
-          status: row.status === "won"
-            ? "won"
-            : row.status === "lost"
-              ? "lost"
-              : "open",
-          profitLoss: Number(row.profit_loss ?? 0),
-        })),
-      );
-
-      const ledgerRows = ledgerResult.data ?? [];
-      setTransactions(
-        ledgerRows.map((row) => {
-          const amount = Number(row.amount);
-          const type =
-            row.transaction_type === "deposit"
-              ? "deposit"
-              : row.transaction_type === "withdrawal_reservation" ||
-                  row.transaction_type === "withdrawal_reversal"
-                ? "withdrawal"
-                : row.transaction_type === "trade_reservation"
-                  ? "trade_stake"
-                  : "trade_payout";
-          return {
-            id: row.id,
-            type,
-            accountType: "real",
-            amount,
-            balanceAfter: Number(row.new_balance),
-            method: row.description || undefined,
-            reference: row.reference,
-            status: row.status === "completed"
-              ? "completed"
-              : row.status === "failed"
-                ? "failed"
-                : "pending",
-            timestamp: new Date(row.created_at).getTime(),
-            description: row.description || row.transaction_type,
-          };
-        }),
-      );
-
-      const notificationRows = notificationsResult.data ?? [];
-      setNotifications(
-        notificationRows.map((row) => ({
-          id: row.id,
-          title: row.title,
-          message: row.message,
-          type: row.notification_type === "trade"
-            ? "info"
-            : row.notification_type === "deposit"
-              ? "success"
-              : "warning",
-          timestamp: new Date(row.created_at).getTime(),
-          read: row.is_read,
-        })),
-      );
-    };
-
-    void loadDatabase();
+    void syncAccountData(isActive);
 
     const authSubscription = client.auth.onAuthStateChange((_event, session) => {
       setIsAuthenticated(Boolean(session));
@@ -464,7 +468,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setTransactions([]);
         setNotifications([]);
       } else {
-        void loadDatabase();
+        void syncAccountData(isActive);
       }
     });
 
@@ -473,22 +477,22 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "wallets" },
-        () => void loadDatabase(),
+        () => void syncAccountData(isActive),
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "trades" },
-        () => void loadDatabase(),
+        () => void syncAccountData(isActive),
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "wallet_transactions" },
-        () => void loadDatabase(),
+        () => void syncAccountData(isActive),
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "notifications" },
-        () => void loadDatabase(),
+        () => void syncAccountData(isActive),
       )
       .subscribe();
 
@@ -497,7 +501,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       authSubscription.data.subscription.unsubscribe();
       client.removeChannel(dataChannel);
     };
-  }, []);
+  }, [syncAccountData]);
 
   // Persist core user settings
   useEffect(() => {
@@ -628,6 +632,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const nextPositions = prev.map((pos) => {
         if (pos.status !== "open" || pos.instrumentSymbol !== symbol) return pos;
+        if (pos.accountType === "real" && isSupabaseConfigured && supabase) return pos;
         changed = true;
         const remaining = pos.ticksRemaining - 1;
         if (remaining > 0) {
@@ -771,6 +776,46 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const currentBalance = accountType === "demo" ? demoBalance : realBalance;
 
+  const settleRealTrade = useCallback(
+    async (tradeId: string, symbol: string, stake: number, dir: ContractDirection, isAuto = false) => {
+      if (!supabase) return;
+      const latestTicks = marketFeed.getHistory(symbol);
+      const settlementQuote = latestTicks[latestTicks.length - 1]?.quote;
+      const { data, error } = await supabase.functions.invoke("settle-trade", {
+        body: { trade_id: tradeId, settlement_quote: settlementQuote },
+      });
+      if (error) return;
+      const result = data?.result;
+      if (!result) return;
+      if (result.pending_expiry) {
+        window.setTimeout(() => {
+          void settleRealTrade(tradeId, symbol, stake, dir, isAuto);
+        }, 1200);
+        return;
+      }
+
+      await syncAccountData();
+      if (result.status === "won" || result.status === "lost") {
+        const won = result.status === "won";
+        if (won) {
+          soundEngine.playWin(soundEnabled);
+        } else {
+          soundEngine.playLoss(soundEnabled);
+        }
+        if (!isAuto) {
+          const totalReturn = Number(result.total_return ?? 0);
+          const profit = Number((totalReturn - stake).toFixed(2));
+          pushToast({
+            title: won ? `Won +$${Math.max(0, profit).toFixed(2)}` : `Lost -$${stake.toFixed(2)}`,
+            description: `${dir} · Settlement ${result.settlement_price ?? ""}`,
+            variant: won ? "success" : "danger",
+          });
+        }
+      }
+    },
+    [pushToast, soundEnabled, syncAccountData],
+  );
+
   const placeTrade = useCallback(
     async (
       dir: ContractDirection,
@@ -794,44 +839,61 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
           contractCategory === "even_odd"
             ? "rise_fall"
             : "higher_lower";
-        const direction: "rise" | "fall" | "higher" | "lower" =
-          dir === "EVEN" || dir === "OVER"
-            ? "rise"
-            : dir === "ODD" || dir === "UNDER"
-              ? "fall"
-              : "rise";
         const serverDirection =
           dir === "EVEN"
             ? "rise"
             : dir === "ODD"
               ? "fall"
-              : dir === "OVER"
+              : dir === "OVER" || dir === "MATCH"
                 ? "higher"
                 : "lower";
-        const { data, error } = await supabase.rpc("place_trade", {
-          p_symbol: selectedInstrument.symbol,
-          p_trade_type: tradeType,
-          p_direction: serverDirection,
-          p_stake: effectiveStake,
-          p_duration_seconds: ticksDuration,
-          p_barrier: tradeType === "higher_lower" ? Number(barrierDigit) : null,
-          p_idempotency_key: createUniqueId("TRADE"),
+        const idempotencyKey = createUniqueId("TRADE");
+        const symbolHist = allTicksMap[selectedInstrument.symbol] ?? [];
+        const entryQuote = symbolHist[symbolHist.length - 1]?.quote;
+        const { data, error } = await supabase.functions.invoke("place-trade", {
+          body: {
+            symbol: selectedInstrument.symbol,
+            trade_type: tradeType,
+            direction: serverDirection,
+            stake: effectiveStake,
+            duration_seconds: ticksDuration,
+            barrier: tradeType === "higher_lower" ? Number(barrierDigit) : null,
+            entry_quote: entryQuote,
+            idempotency_key: idempotencyKey,
+          },
+          headers: { "x-idempotency-key": idempotencyKey },
         });
         if (error) {
+          let serverMessage = error.message;
+          if (error.context instanceof Response) {
+            try {
+              const payload = await error.context.clone().json();
+              if (typeof payload?.error === "string") serverMessage = payload.error;
+            } catch {
+              // Keep SDK fallback message.
+            }
+          }
           if (isAuto) setAutoBotRunning(false);
           pushToast({
             title: "Trade Rejected",
-            description: error.message,
+            description: serverMessage,
             variant: "danger",
           });
           return false;
         }
+        const trade = data?.trade;
         soundEngine.playOrder(soundEnabled);
         pushToast({
           title: "Trade Accepted",
-          description: `${selectedInstrument.shortName} · $${effectiveStake.toFixed(2)} · Entry ${data?.entry_price ?? "server recorded"}`,
+          description: `${selectedInstrument.shortName} · $${effectiveStake.toFixed(2)} · Entry ${trade?.entry_price ?? "server recorded"}`,
           variant: "success",
         });
+        void syncAccountData();
+        if (trade?.trade_id) {
+          window.setTimeout(() => {
+            void settleRealTrade(String(trade.trade_id), selectedInstrument.symbol, effectiveStake, dir, isAuto);
+          }, ticksDuration * 1000 + 800);
+        }
         return true;
       }
 
@@ -954,6 +1016,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ticksDuration,
       pushToast,
       setActivePage,
+      settleRealTrade,
+      syncAccountData,
     ]
   );
 
