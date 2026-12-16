@@ -103,7 +103,7 @@ begin
   on conflict(trade_id) do nothing;
 
   update public.trades
-  set status=case v_result when 'won' then 'won' else 'lost' end,
+  set status=case v_result when 'won' then 'won'::public.trade_status else 'lost'::public.trade_status end,
       result=v_result,profit_loss=v_profit,settlement_price=v_symbol.last_tick_price,
       settlement_timestamp=now(),updated_at=now()
   where id=v_trade.id;
