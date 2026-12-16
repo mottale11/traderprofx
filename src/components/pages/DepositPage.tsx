@@ -8,7 +8,7 @@ const METHODS = [
     id: "M-Pesa",
     label: "M-Pesa / Mobile Money",
     timing: "Instant STK push",
-    limits: "$5 - $2,500",
+    limits: "$2 - $2,500",
     fee: "0% Fee",
     icon: <MpesaLogo className="w-10 h-10" />,
     available: true,
@@ -46,7 +46,8 @@ export const DepositPage: React.FC = () => {
   } = useTrading();
 
   const [selectedMethod, setSelectedMethod] = useState(METHODS[0].id);
-  const [amount, setAmount] = useState<number>(100);
+  const [amountInput, setAmountInput] = useState<string>("100");
+  const amount = amountInput.trim() === "" ? NaN : Number(amountInput);
   const [referenceNote, setReferenceNote] = useState("");
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -101,7 +102,7 @@ export const DepositPage: React.FC = () => {
 
   const handleDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submissionLock.current || !Number.isFinite(amount) || amount < 5 || amount > 2500) return;
+    if (submissionLock.current || !Number.isFinite(amount) || amount < 2 || amount > 2500) return;
 
     const trimmedRef = referenceNote.trim();
     if (!trimmedRef || !isValidMpesaPhone(trimmedRef)) {
@@ -249,7 +250,7 @@ export const DepositPage: React.FC = () => {
                   <button
                     key={val}
                     type="button"
-                    onClick={() => setAmount(val)}
+                    onClick={() => setAmountInput(String(val))}
                     className={`h-10 rounded-lg border font-mono-num text-[13px] font-semibold transition-colors ${
                       amount === val
                         ? "bg-[var(--gold-tint)] border-[var(--gold-primary)] text-[var(--gold-primary)]"
@@ -272,14 +273,20 @@ export const DepositPage: React.FC = () => {
                     </span>
                     <input
                       type="number"
-                      min="5"
+                      min="2"
                       max="2500"
-                      step="1"
-                      value={amount}
-                      onChange={(e) => setAmount(Number(e.target.value))}
-                      className="w-full h-11 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] font-mono-num text-[15px] font-bold text-[var(--text-primary)] focus:outline-none focus:border-[var(--gold-primary)]"
+                      step="any"
+                      placeholder="2.00"
+                      value={amountInput}
+                      onChange={(e) => setAmountInput(e.target.value)}
+                      className="w-full h-11 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] font-mono-num text-[15px] font-bold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"
                     />
                   </div>
+                  {amountInput.trim() !== "" && (!Number.isFinite(amount) || amount < 2 || amount > 2500) && (
+                    <p className="mt-1 text-[11px] font-medium text-[var(--danger)]">
+                      Enter an amount between $2 and $2,500 USD.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -320,7 +327,7 @@ export const DepositPage: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={isSubmitting || receipt?.status === "pending" || !Number.isFinite(amount) || amount < 5 || amount > 2500}
+                disabled={isSubmitting || receipt?.status === "pending" || !Number.isFinite(amount) || amount < 2 || amount > 2500}
                 aria-busy={isSubmitting}
                 className="w-full h-11 rounded-xl bg-[var(--gold-primary)] hover:bg-[var(--gold-hover)] active:bg-[var(--gold-pressed)] disabled:opacity-40 text-[#111318] text-[14px] font-bold transition-colors"
               >

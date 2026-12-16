@@ -9,7 +9,7 @@ import {
   stkPassword,
 } from "../_shared/mpesa.ts";
 
-const MIN_DEPOSIT_USD = 5;
+const MIN_DEPOSIT_USD = 2;
 const MAX_DEPOSIT_USD = 2500;
 
 Deno.serve(async (req) => {
@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
 
     const amount = Number(body.amount);
     if (!Number.isFinite(amount) || amount < MIN_DEPOSIT_USD || amount > MAX_DEPOSIT_USD) {
-      return json({ error: "Deposit amount must be between $5 and $2,500 USD." }, 400, req);
+      return json({ error: "Deposit amount must be between $2 and $2,500 USD." }, 400, req);
     }
     const amountUsd = Number(amount.toFixed(2));
     const phone = normalizeKenyanPhone(body.phone_number);
