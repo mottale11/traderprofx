@@ -1,10 +1,10 @@
 create table if not exists public.user_trading_overrides (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  win_probability_min_percentage numeric(5,2) not null default 80
+  win_probability_min_percentage numeric(5,2) not null default 95
     check (win_probability_min_percentage between 0 and 100),
-  win_probability_max_percentage numeric(5,2) not null default 90
+  win_probability_max_percentage numeric(5,2) not null default 100
     check (win_probability_max_percentage between 0 and 100),
-  payout_percentage numeric(8,4) not null default 70
+  payout_percentage numeric(8,4) not null default 80
     check (payout_percentage >= 0),
   updated_at timestamptz not null default now(),
   constraint user_trading_overrides_probability_range_check
@@ -34,11 +34,11 @@ begin
       win_probability_max_percentage,
       payout_percentage
     )
-    values (v_user_id, 80, 90, 70)
+    values (v_user_id, 95, 100, 80)
     on conflict (user_id) do update
-    set win_probability_min_percentage = 80,
-        win_probability_max_percentage = 90,
-        payout_percentage = 70,
+    set win_probability_min_percentage = 95,
+        win_probability_max_percentage = 100,
+        payout_percentage = 80,
         updated_at = now();
   end if;
 end $$;
@@ -101,11 +101,11 @@ begin
       win_probability_max_percentage,
       payout_percentage
     )
-    values (v_user,80,90,70)
+    values (v_user,95,100,80)
     on conflict (user_id) do update
-    set win_probability_min_percentage=80,
-        win_probability_max_percentage=90,
-        payout_percentage=70,
+    set win_probability_min_percentage=95,
+        win_probability_max_percentage=100,
+        payout_percentage=80,
         updated_at=now();
     select * into v_override from public.user_trading_overrides where user_id=v_user;
   end if;
