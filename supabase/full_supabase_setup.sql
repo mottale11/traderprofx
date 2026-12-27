@@ -1,4 +1,4 @@
-﻿-- TRADERPROFX COMPLETE SUPABASE DATABASE SETUP
+-- TRADERPROFX COMPLETE SUPABASE DATABASE SETUP
 -- Run once in the Supabase SQL Editor
 
 create extension if not exists pgcrypto;
