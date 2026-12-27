@@ -6,8 +6,14 @@ import {
   mpesaTimestamp,
   normalizeKenyanPhone,
   readMpesaConfig,
+  readMpesaProvider,
   stkPassword,
 } from "../_shared/mpesa.ts";
+import {
+  initiatePayheroStkPush,
+  readPayheroConfig,
+  toPayheroLocalPhone,
+} from "../_shared/payhero.ts";
 
 const MIN_DEPOSIT_USD = 2;
 const MAX_DEPOSIT_USD = 2500;
@@ -75,9 +81,30 @@ Deno.serve(async (req) => {
       return json({ error: "A valid deposit request key is required." }, 400, req);
     }
 
-    let config;
+    const admin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    adminClient = admin;
+
+    const { data: providerSetting } = await admin
+      .from("platform_settings")
+      .select("setting_value")
+      .eq("setting_key", "mpesa_provider")
+      .maybeSingle();
+    const dbProvider = providerSetting?.setting_value?.provider;
+
+    let provider;
+    let payheroConfig: ReturnType<typeof readPayheroConfig> | null = null;
+    let darajaConfig: ReturnType<typeof readMpesaConfig> | null = null;
     try {
-      config = readMpesaConfig();
+      provider = dbProvider === "payhero" || dbProvider === "daraja"
+        ? dbProvider
+        : readMpesaProvider();
+      if (provider === "payhero") {
+        payheroConfig = readPayheroConfig();
+      } else {
+        darajaConfig = readMpesaConfig();
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "invalid_config";
       const missing = message.match(/^missing_config:(.+)$/)?.[1];
@@ -86,11 +113,7 @@ Deno.serve(async (req) => {
         error: missing ? `M-Pesa service is missing server settings: ${missing}.` : "M-Pesa service configuration is invalid.",
       }, 503, req);
     }
-
-    const admin = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    adminClient = admin;
+    const kesPerUsd = payheroConfig ? payheroConfig.kesPerUsd : darajaConfig!.kesPerUsd;
     const { data: existing, error: existingError } = await admin
       .from("deposits")
       .select("id,status,checkout_request_id,amount,currency")
@@ -105,7 +128,7 @@ Deno.serve(async (req) => {
           checkout_request_id: existing.checkout_request_id,
           status: "pending",
           amount_usd: existing.amount,
-          amount_kes: Math.round(Number(existing.amount) * config.kesPerUsd),
+          amount_kes: Math.round(Number(existing.amount) * kesPerUsd),
         }, 200, req);
       }
       return json({ error: "This deposit request has already been processed." }, 409, req);
@@ -150,7 +173,7 @@ Deno.serve(async (req) => {
       return json({ error: "M-Pesa deposits are currently configured for USD wallets only." }, 409, req);
     }
 
-    const amountKes = Math.round(amountUsd * config.kesPerUsd);
+    const amountKes = Math.round(amountUsd * kesPerUsd);
     if (!Number.isSafeInteger(amountKes) || amountKes < 1) {
       return json({ error: "Deposit amount cannot be converted to KES." }, 400, req);
     }
@@ -175,8 +198,121 @@ Deno.serve(async (req) => {
     }
     depositId = deposit.id;
 
-    const timestamp = mpesaTimestamp();
     const accountReference = `TPX${deposit.id.replaceAll("-", "").slice(0, 9).toUpperCase()}`;
+
+    if (provider === "payhero" && payheroConfig) {
+      const requestRecord = {
+        Provider: "payhero",
+        Amount: amountKes,
+        PhoneNumber: phone,
+        LocalPhoneNumber: toPayheroLocalPhone(phone),
+        ChannelId: payheroConfig.channelId,
+        AccountId: payheroConfig.accountId || undefined,
+        AccountReference: accountReference,
+        ExternalReference: accountReference,
+        DepositId: deposit.id,
+        Currency: "KES",
+        WalletAmount: amountUsd,
+        WalletCurrency: wallet.currency,
+        ExchangeRate: payheroConfig.kesPerUsd,
+      };
+
+      const { data: paymentRequest, error: paymentRequestCreateError } = await admin
+        .from("mpesa_payment_requests")
+        .insert({
+          user_id: user.id,
+          deposit_id: deposit.id,
+          request_payload: requestRecord,
+          status: "pending",
+        })
+        .select("id")
+        .single();
+      if (paymentRequestCreateError || !paymentRequest) {
+        await admin.from("deposits").update({ status: "failed", failure_reason: "Unable to record payment request." }).eq("id", deposit.id);
+        throw new Error("payment_request_record_failed");
+      }
+      paymentRequestId = paymentRequest.id;
+
+      const customerName = typeof user.user_metadata?.full_name === "string" && user.user_metadata.full_name.trim()
+        ? user.user_metadata.full_name.trim()
+        : (user.email ?? "Traderprofx Customer");
+
+      const stkRes = await initiatePayheroStkPush(payheroConfig, {
+        amountKes,
+        phone254: phone,
+        externalReference: accountReference,
+        customerName,
+      });
+      const stk = stkRes.data;
+      const payheroReference = typeof stk.reference === "string" && stk.reference.trim()
+        ? stk.reference.trim()
+        : null;
+      const stkCheckoutId = typeof stk.CheckoutRequestID === "string" && stk.CheckoutRequestID.trim()
+        ? stk.CheckoutRequestID.trim()
+        : null;
+
+      if (!stkRes.ok || stk.success === false || (!payheroReference && !stkCheckoutId)) {
+        await admin.from("deposits").update({
+          status: "failed",
+          failure_reason: "M-Pesa rejected the STK Push request.",
+        }).eq("id", deposit.id);
+        await admin.from("mpesa_payment_requests").update({
+          status: "failed",
+          response_payload: { http_status: stkRes.httpStatus, provider: "payhero", ...stk },
+        }).eq("id", paymentRequest.id);
+        const payheroDescription =
+          typeof stk.error_message === "string"
+            ? stk.error_message
+            : typeof stk.message === "string"
+              ? stk.message
+              : typeof stk.error === "string"
+                ? stk.error
+                : "PayHero rejected the STK Push.";
+        console.error(JSON.stringify({
+          event: "payhero_stk_rejected",
+          user_id: user.id,
+          deposit_id: deposit.id,
+          http_status: stkRes.httpStatus,
+          error_code: String(stk.error_code ?? stk.status ?? ""),
+        }));
+        return json({
+          error: `M-Pesa STK Push rejected: ${payheroDescription}`,
+          provider: "payhero",
+        }, 502, req);
+      }
+
+      const checkoutRequestId = stkCheckoutId ?? payheroReference!;
+      const merchantRequestId = payheroReference ?? checkoutRequestId;
+      const { error: referenceSaveError } = await admin.rpc("record_mpesa_stk_response", {
+        p_deposit_id: deposit.id,
+        p_checkout_request_id: checkoutRequestId,
+        p_merchant_request_id: merchantRequestId,
+        p_response: {
+          provider: "payhero",
+          status: stk.status ?? "QUEUED",
+          reference: payheroReference,
+          CheckoutRequestID: checkoutRequestId,
+        },
+      });
+      if (referenceSaveError) throw new Error("payment_request_record_failed");
+      stkAccepted = true;
+
+      console.info(JSON.stringify({ event: "payhero_stk_started", user_id: user.id, deposit_id: deposit.id }));
+      return json({
+        deposit_id: deposit.id,
+        checkout_request_id: checkoutRequestId,
+        payhero_reference: merchantRequestId,
+        provider: "payhero",
+        status: "pending",
+        amount_usd: amountUsd,
+        amount_kes: amountKes,
+        currency: "KES",
+      }, 202, req);
+    }
+
+    // Safaricom Daraja STK Push (retained for fallback when MPESA_PROVIDER=daraja)
+    const config = darajaConfig!;
+    const timestamp = mpesaTimestamp();
     const stkRequest = {
       BusinessShortCode: config.shortcode,
       Password: stkPassword(config, timestamp),
@@ -191,6 +327,7 @@ Deno.serve(async (req) => {
       TransactionDesc: "WalletDeposit",
     };
     const requestRecord = {
+      Provider: "daraja",
       Amount: amountKes,
       PhoneNumber: phone,
       BusinessShortCode: config.shortcode,
@@ -271,6 +408,7 @@ Deno.serve(async (req) => {
       p_checkout_request_id: checkoutRequestId,
       p_merchant_request_id: merchantRequestId,
       p_response: {
+        provider: "daraja",
         ResponseCode: stk.ResponseCode,
         CheckoutRequestID: checkoutRequestId,
         MerchantRequestID: merchantRequestId,
@@ -283,6 +421,7 @@ Deno.serve(async (req) => {
     return json({
       deposit_id: deposit.id,
       checkout_request_id: checkoutRequestId,
+      provider: "daraja",
       status: "pending",
       amount_usd: amountUsd,
       amount_kes: amountKes,

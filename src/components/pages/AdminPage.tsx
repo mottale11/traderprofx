@@ -90,6 +90,7 @@ export const AdminPage: React.FC = () => {
   const [payoutPercentage, setPayoutPercentage] = useState("20");
   const [tradingEnabled, setTradingEnabled] = useState(false);
   const [minimumStake, setMinimumStake] = useState("1");
+  const [mpesaProvider, setMpesaProvider] = useState<"payhero" | "daraja">("payhero");
 
   const loadData = async () => {
     if (!supabase) {
@@ -99,7 +100,7 @@ export const AdminPage: React.FC = () => {
     }
     setLoading(true);
     setLoadError("");
-    const [profilesRes, walletsRes, depositsRes, withdrawalsRes, tradesRes, settingsRes] =
+    const [profilesRes, walletsRes, depositsRes, withdrawalsRes, tradesRes, settingsRes, providerRes] =
       await Promise.all([
         supabase.from("profiles").select("*").order("created_at", { ascending: false }),
         supabase.from("wallets").select("*"),
@@ -107,6 +108,7 @@ export const AdminPage: React.FC = () => {
         supabase.from("withdrawal_requests").select("*").order("created_at", { ascending: false }).limit(250),
         supabase.from("trades").select("*").order("created_at", { ascending: false }).limit(250),
         supabase.from("trade_settings").select("*").eq("id", true).maybeSingle(),
+        supabase.from("platform_settings").select("setting_value").eq("setting_key", "mpesa_provider").maybeSingle(),
       ]);
 
     const firstError =
@@ -129,6 +131,10 @@ export const AdminPage: React.FC = () => {
         setPayoutPercentage(String(settingsRes.data.payout_percentage));
         setMinimumStake(String(settingsRes.data.minimum_stake));
         setTradingEnabled(Boolean(settingsRes.data.trading_enabled));
+      }
+      const dbProvider = providerRes.data?.setting_value?.provider;
+      if (dbProvider === "payhero" || dbProvider === "daraja") {
+        setMpesaProvider(dbProvider);
       }
     }
     setLoading(false);
@@ -198,7 +204,21 @@ export const AdminPage: React.FC = () => {
       pushToast({ title: "Settings not saved", description: error.message, variant: "danger" });
       return;
     }
-    pushToast({ title: "Settings saved", description: "Trading configuration was updated.", variant: "success" });
+    const { error: providerError } = await supabase
+      .from("platform_settings")
+      .upsert(
+        {
+          setting_key: "mpesa_provider",
+          setting_value: { provider: mpesaProvider },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "setting_key" },
+      );
+    if (providerError) {
+      pushToast({ title: "Trading saved, provider update failed", description: providerError.message, variant: "danger" });
+      return;
+    }
+    pushToast({ title: "Settings saved", description: "Trading and M-Pesa provider configuration updated.", variant: "success" });
   };
 
   const exportData = () => {
@@ -354,7 +374,7 @@ export const AdminPage: React.FC = () => {
               )}
               {tab === "settings" && (
                 <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                  <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><h3 className="text-[14px] font-bold">Trading configuration</h3><p className="mt-0.5 text-[11px] text-[var(--text-muted)]">Database-backed platform settings</p><div className="mt-5 space-y-4"><label className="block"><span className="mb-1.5 block text-[11px] text-[var(--text-muted)]">Payout percentage</span><input type="number" value={payoutPercentage} onChange={(event)=>setPayoutPercentage(event.target.value)} className="h-9 w-full rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 text-[12px]"/></label><label className="block"><span className="mb-1.5 block text-[11px] text-[var(--text-muted)]">Minimum stake</span><input type="number" value={minimumStake} onChange={(event)=>setMinimumStake(event.target.value)} className="h-9 w-full rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 text-[12px]"/></label><label className="flex items-center justify-between rounded-lg border border-[var(--border-main)] px-3 py-3 text-[12px]"><span>Trading enabled</span><input type="checkbox" checked={tradingEnabled} onChange={(event)=>setTradingEnabled(event.target.checked)} className="accent-[var(--gold-primary)]"/></label><button type="button" onClick={()=>void saveSettings()} className="h-9 rounded-lg bg-[var(--gold-primary)] px-4 text-[12px] font-bold text-[#111318]">Save changes</button></div></div>
+                  <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><h3 className="text-[14px] font-bold">Trading configuration</h3><p className="mt-0.5 text-[11px] text-[var(--text-muted)]">Database-backed platform settings</p><div className="mt-5 space-y-4"><label className="block"><span className="mb-1.5 block text-[11px] text-[var(--text-muted)]">Payout percentage</span><input type="number" value={payoutPercentage} onChange={(event)=>setPayoutPercentage(event.target.value)} className="h-9 w-full rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 text-[12px]"/></label><label className="block"><span className="mb-1.5 block text-[11px] text-[var(--text-muted)]">Minimum stake</span><input type="number" value={minimumStake} onChange={(event)=>setMinimumStake(event.target.value)} className="h-9 w-full rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 text-[12px]"/></label><label className="flex items-center justify-between rounded-lg border border-[var(--border-main)] px-3 py-3 text-[12px]"><span>Trading enabled</span><input type="checkbox" checked={tradingEnabled} onChange={(event)=>setTradingEnabled(event.target.checked)} className="accent-[var(--gold-primary)]"/></label><div><span className="mb-1.5 block text-[11px] text-[var(--text-muted)]">M-Pesa STK Push Provider</span><div className="grid grid-cols-2 gap-2">{([["payhero","PayHero Kenya"],["daraja","Safaricom Daraja"]] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMpesaProvider(key)} className={`h-9 rounded-lg border px-3 text-[12px] font-semibold transition-colors ${mpesaProvider===key?"border-[var(--gold-primary)] bg-[var(--gold-tint)] text-[var(--gold-primary)]":"border-[var(--border-main)] bg-[var(--bg-input)] text-[var(--text-secondary)]"}`}>{label}</button>)}</div><p className="mt-1.5 text-[10px] text-[var(--text-muted)]">Active gateway for new M-Pesa deposits. Daraja remains preserved as fallback.</p></div><button type="button" onClick={()=>void saveSettings()} className="h-9 rounded-lg bg-[var(--gold-primary)] px-4 text-[12px] font-bold text-[#111318]">Save changes</button></div></div>
                   <div className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4"><h3 className="text-[14px] font-bold">Database status</h3><p className="mt-2 text-[12px] text-[var(--text-secondary)]">Records are loaded directly from Supabase. Empty tables are displayed as zero or no records, never sample data.</p><button type="button" onClick={()=>void loadData()} className="mt-5 h-9 rounded-lg border border-[var(--border-main)] px-4 text-[12px] font-semibold">Refresh data</button></div>
                 </div>
               )}

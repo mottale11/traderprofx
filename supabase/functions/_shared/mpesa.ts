@@ -1,3 +1,12 @@
+export type MpesaProvider = "payhero" | "daraja";
+
+export function readMpesaProvider(): MpesaProvider {
+  const raw = Deno.env.get("MPESA_PROVIDER")?.trim().toLowerCase();
+  if (raw === "payhero") return "payhero";
+  if (raw === "daraja" || !raw) return "daraja";
+  throw new Error("invalid_config:MPESA_PROVIDER");
+}
+
 export interface MpesaConfig {
   consumerKey: string;
   consumerSecret: string;

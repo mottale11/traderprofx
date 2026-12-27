@@ -1,6 +1,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeadersFor, json } from "../_shared/supabase.ts";
 import { queryStkPushStatus, readMpesaConfig } from "../_shared/mpesa.ts";
+import {
+  parsePayheroCallback,
+  queryPayheroTransactionStatus,
+  readPayheroConfig,
+} from "../_shared/payhero.ts";
 
 const DEPOSIT_COLUMNS =
   "id,status,amount,currency,mpesa_receipt_number,failure_reason,completed_at,checkout_request_id,merchant_request_id,created_at,updated_at";
@@ -16,6 +21,10 @@ async function fetchDepositById(
     .eq("id", depositId)
     .eq("user_id", userId)
     .maybeSingle();
+}
+
+function nonEmpty(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 Deno.serve(async (req) => {
@@ -80,10 +89,32 @@ Deno.serve(async (req) => {
     if (!deposit) return json({ error: "Deposit not found." }, 404, req);
 
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    if (deposit.status === "pending" && serviceRoleKey && deposit.checkout_request_id) {
-      const admin = createClient(url, serviceRoleKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
+    const admin = serviceRoleKey
+      ? createClient(url, serviceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
+      : null;
+
+    let paymentRequestRow: {
+      request_payload: Record<string, unknown> | null;
+      response_payload: Record<string, unknown> | null;
+    } | null = null;
+    if (admin) {
+      const { data: pr } = await admin
+        .from("mpesa_payment_requests")
+        .select("request_payload,response_payload")
+        .eq("deposit_id", deposit.id)
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      paymentRequestRow = pr;
+    }
+
+    const requestProvider = paymentRequestRow?.request_payload?.Provider;
+    const isPayhero = requestProvider === "payhero" || paymentRequestRow?.response_payload?.provider === "payhero";
+
+    if (deposit.status === "pending" && admin && deposit.checkout_request_id) {
       const { data: callbackRow } = await admin
         .from("mpesa_callbacks")
         .select("callback_payload,processing_status,processed_at")
@@ -96,7 +127,104 @@ Deno.serve(async (req) => {
         callbackRow.processing_status === "verification_pending" &&
         Date.now() - lastAttempt >= 30000;
 
-      if (shouldRetryVerification) {
+      if (isPayhero) {
+        const payheroRef = nonEmpty(paymentRequestRow?.response_payload?.reference) ?? deposit.merchant_request_id;
+        if (shouldRetryVerification && payheroRef) {
+          await admin
+            .from("mpesa_callbacks")
+            .update({ processed_at: new Date().toISOString() })
+            .eq("checkout_request_id", deposit.checkout_request_id)
+            .eq("processing_status", "verification_pending");
+          try {
+            const parsed = parsePayheroCallback(callbackRow.callback_payload as Record<string, unknown>);
+            const config = readPayheroConfig();
+            const { ok: queryOk, data: queryResult } = await queryPayheroTransactionStatus(config, payheroRef);
+            const status = typeof queryResult.status === "string" ? queryResult.status.trim().toUpperCase() : "";
+            const verified =
+              (queryOk && status === "SUCCESS" && queryResult.success === true && parsed.resultCode === 0) ||
+              (queryOk && status === "FAILED" && parsed.resultCode !== 0);
+            if (verified && deposit.merchant_request_id) {
+              const receipt =
+                parsed.receiptNumber ??
+                nonEmpty(queryResult.provider_reference) ??
+                nonEmpty(queryResult.third_party_reference);
+              const { error: processingError } = await admin.rpc("process_mpesa_callback", {
+                p_checkout_request_id: deposit.checkout_request_id,
+                p_merchant_request_id: deposit.merchant_request_id,
+                p_result_code: parsed.resultCode,
+                p_result_desc: parsed.resultDesc,
+                p_receipt_number: receipt,
+                p_paid_amount: parsed.paidAmount,
+                p_paid_phone: parsed.paidPhone,
+                p_payment_verified: true,
+                p_payload: callbackRow.callback_payload,
+              });
+              if (processingError) {
+                console.error(JSON.stringify({ event: "payhero_status_reconciliation_error", deposit_id: deposit.id }));
+              } else {
+                const { data: refreshed } = await fetchDepositById(client, deposit.id, user.id);
+                if (refreshed) deposit = refreshed;
+              }
+            }
+          } catch {
+            // Keep pending; a later status check can retry verification.
+          }
+        } else if (!callbackRow && payheroRef && deposit.merchant_request_id) {
+          const createdAgeMs = Date.now() - new Date(deposit.created_at).getTime();
+          const lastUpdatedMs = Date.now() - new Date(deposit.updated_at).getTime();
+          if (createdAgeMs >= 15_000 && lastUpdatedMs >= 10_000) {
+            await admin.from("deposits").update({ updated_at: new Date().toISOString() }).eq("id", deposit.id);
+            try {
+              const config = readPayheroConfig();
+              const { ok: queryOk, data: queryResult } = await queryPayheroTransactionStatus(config, payheroRef);
+              const status = typeof queryResult.status === "string" ? queryResult.status.trim().toUpperCase() : "";
+              if (queryOk && status === "SUCCESS" && queryResult.success === true) {
+                const receipt =
+                  nonEmpty(queryResult.provider_reference) ??
+                  nonEmpty(queryResult.third_party_reference);
+                const expectedKes = Number(paymentRequestRow?.request_payload?.Amount);
+                const expectedPhone = nonEmpty(paymentRequestRow?.request_payload?.PhoneNumber);
+                if (receipt && Number.isFinite(expectedKes) && expectedPhone) {
+                  const { error: reconcileError } = await admin.rpc("process_mpesa_callback", {
+                    p_checkout_request_id: deposit.checkout_request_id,
+                    p_merchant_request_id: deposit.merchant_request_id,
+                    p_result_code: 0,
+                    p_result_desc: "Payment completed successfully.",
+                    p_receipt_number: receipt,
+                    p_paid_amount: expectedKes,
+                    p_paid_phone: expectedPhone,
+                    p_payment_verified: true,
+                    p_payload: queryResult,
+                  });
+                  if (!reconcileError) {
+                    const { data: refreshed } = await fetchDepositById(client, deposit.id, user.id);
+                    if (refreshed) deposit = refreshed;
+                  }
+                }
+              } else if (queryOk && status === "FAILED") {
+                const { error: terminalError } = await admin.rpc("process_mpesa_callback", {
+                  p_checkout_request_id: deposit.checkout_request_id,
+                  p_merchant_request_id: deposit.merchant_request_id,
+                  p_result_code: 1,
+                  p_result_desc: "M-Pesa payment was not completed.",
+                  p_receipt_number: null,
+                  p_paid_amount: null,
+                  p_paid_phone: null,
+                  p_payment_verified: true,
+                  p_payload: queryResult,
+                });
+                if (!terminalError) {
+                  const { data: refreshed } = await fetchDepositById(client, deposit.id, user.id);
+                  if (refreshed) deposit = refreshed;
+                }
+              }
+            } catch {
+              // Keep pending until PayHero delivers callback or next status poll.
+            }
+          }
+        }
+      } else if (shouldRetryVerification) {
+        // Safaricom Daraja verification retry
         await admin
           .from("mpesa_callbacks")
           .update({ processed_at: new Date().toISOString() })
@@ -191,12 +319,9 @@ Deno.serve(async (req) => {
           }
         }
       }
-    } else if (deposit.status === "pending" && serviceRoleKey && !deposit.checkout_request_id) {
+    } else if (deposit.status === "pending" && admin && !deposit.checkout_request_id) {
       const createdAgeMs = Date.now() - new Date(deposit.created_at).getTime();
       if (createdAgeMs >= 60_000) {
-        const admin = createClient(url, serviceRoleKey, {
-          auth: { persistSession: false, autoRefreshToken: false },
-        });
         await admin
           .from("deposits")
           .update({ status: "failed", failure_reason: "M-Pesa prompt did not start." })
@@ -207,20 +332,8 @@ Deno.serve(async (req) => {
       }
     }
 
-    let amountKes: number | null = null;
-    if (serviceRoleKey) {
-      const admin = createClient(url, serviceRoleKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data: paymentRequest } = await admin
-        .from("mpesa_payment_requests")
-        .select("request_payload")
-        .eq("deposit_id", deposit.id)
-        .eq("user_id", user.id)
-        .maybeSingle();
-      const value = Number(paymentRequest?.request_payload?.Amount);
-      if (Number.isFinite(value)) amountKes = value;
-    }
+    const rawAmountKes = Number(paymentRequestRow?.request_payload?.Amount);
+    const amountKes = Number.isFinite(rawAmountKes) ? rawAmountKes : null;
 
     return json({
       deposit_id: deposit.id,
