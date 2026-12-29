@@ -42,7 +42,7 @@ export const ChatPage: React.FC = () => {
             </div>
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--success-bg)] border border-[var(--success-border)] text-[12px] font-semibold text-[var(--success)]">
               <Headphones className="w-4 h-4" />
-              <span>Specialists Available</span>
+              <span>Support Specialist</span>
             </div>
           </div>
         </div>

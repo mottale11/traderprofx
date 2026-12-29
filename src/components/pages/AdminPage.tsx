@@ -82,6 +82,7 @@ interface SupportThreadRow {
   type: "request" | "chat";
   subject: string;
   status: "open" | "pending" | "resolved" | "closed";
+  unread_for_admin: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -181,6 +182,27 @@ export const AdminPage: React.FC = () => {
 
   useEffect(() => {
     void loadData();
+  }, []);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+    const channel = client
+      .channel("traderprofx-admin-support")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "support_threads" },
+        () => void loadData(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "support_messages" },
+        () => void loadData(),
+      )
+      .subscribe();
+    return () => {
+      void client.removeChannel(channel);
+    };
   }, []);
 
   const profileById = useMemo(
@@ -382,7 +404,8 @@ export const AdminPage: React.FC = () => {
   const completedWithdrawals = withdrawals.filter((row) => row.status === "completed").reduce((sum, row) => sum + Number(row.amount), 0);
   const pendingWithdrawals = withdrawals.filter((row) => row.status === "pending").length;
   const pendingDeposits = deposits.filter((row) => row.status === "pending").length;
-  const adminNotificationCount = pendingWithdrawals + pendingDeposits;
+  const unreadSupportThreads = supportThreads.filter((thread) => thread.unread_for_admin).length;
+  const adminNotificationCount = pendingWithdrawals + pendingDeposits + unreadSupportThreads;
   const unreadAdminNotificationCount = Math.max(adminNotificationCount - dismissedNotificationCount, 0);
   const platformProfit = -trades
     .filter((trade) => ["won", "lost", "refunded"].includes(trade.status) && trade.profit_loss != null)
@@ -395,7 +418,9 @@ export const AdminPage: React.FC = () => {
     }
     if (adminNotificationCount > previouslyNotifiedCount.current) {
       new Notification("Traderprofx admin alert", {
-        body: `${adminNotificationCount} pending deposit or withdrawal request${adminNotificationCount === 1 ? "" : "s"} need attention.`,
+        body: unreadSupportThreads > 0
+          ? `${unreadSupportThreads} unread support chat${unreadSupportThreads === 1 ? "" : "s"} need attention.`
+          : `${adminNotificationCount} pending deposit or withdrawal request${adminNotificationCount === 1 ? "" : "s"} need attention.`,
       });
     }
     previouslyNotifiedCount.current = adminNotificationCount;
@@ -408,6 +433,24 @@ export const AdminPage: React.FC = () => {
     setNotificationPermission(permission);
   };
 
+  const markSupportThreadRead = async (threadId: string) => {
+    setSelectedSupportThreadId(threadId);
+    if (!supabase) return;
+    await supabase
+      .from("support_threads")
+      .update({ unread_for_admin: false })
+      .eq("id", threadId);
+  };
+
+  const markAllNotificationsRead = async () => {
+    setDismissedNotificationCount(adminNotificationCount);
+    if (!supabase) return;
+    await supabase
+      .from("support_threads")
+      .update({ unread_for_admin: false })
+      .eq("unread_for_admin", true);
+  };
+
   const Sidebar = () => (
     <aside className="flex h-full flex-col border-r border-[var(--border-main)] bg-[var(--bg-secondary)]">
       <div className="flex h-16 items-center border-b border-[var(--border-main)] px-5">
@@ -418,6 +461,7 @@ export const AdminPage: React.FC = () => {
           <button key={item.id} type="button" onClick={() => { setTab(item.id); setMenu(false); }} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] font-medium ${tab === item.id ? "bg-[var(--gold-tint)] text-[var(--gold-primary)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"}`}>
             {item.icon}<span>{item.label}</span>
             {item.id === "withdrawals" && pendingWithdrawals > 0 && <span className="ml-auto rounded-full bg-[var(--danger)] px-1.5 text-[10px] font-bold text-white">{pendingWithdrawals}</span>}
+            {item.id === "support" && unreadSupportThreads > 0 && <span className="ml-auto rounded-full bg-[var(--danger)] px-1.5 text-[10px] font-bold text-white">{unreadSupportThreads}</span>}
           </button>
         ))}
       </nav>
@@ -440,8 +484,9 @@ export const AdminPage: React.FC = () => {
               <button type="button" onClick={() => void enableNotifications()} aria-label="Admin notifications" aria-expanded={notificationsOpen} className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-main)]"><Bell className="h-4 w-4" />{unreadAdminNotificationCount > 0 && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--danger)] px-1 text-[9px] font-bold leading-4 text-white">{unreadAdminNotificationCount}</span>}</button>
               {notificationsOpen && (
                 <div className="absolute right-0 top-11 z-50 w-[300px] rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-xl">
-                  <div className="flex items-center justify-between border-b border-[var(--border-main)] px-4 py-3"><div><b className="text-[13px]">Notifications</b><p className="text-[10px] text-[var(--text-muted)]">{typeof Notification === "undefined" ? "Browser notifications unavailable" : notificationPermission === "granted" ? "Browser alerts enabled" : "Click to enable browser alerts"}</p></div>{adminNotificationCount > 0 && <button type="button" onClick={() => setDismissedNotificationCount(adminNotificationCount)} className="text-[10px] font-semibold text-[var(--gold-primary)]">Mark read</button>}</div>
+                  <div className="flex items-center justify-between border-b border-[var(--border-main)] px-4 py-3"><div><b className="text-[13px]">Notifications</b><p className="text-[10px] text-[var(--text-muted)]">{typeof Notification === "undefined" ? "Browser notifications unavailable" : notificationPermission === "granted" ? "Browser alerts enabled" : "Click to enable browser alerts"}</p></div>{adminNotificationCount > 0 && <button type="button" onClick={() => void markAllNotificationsRead()} className="text-[10px] font-semibold text-[var(--gold-primary)]">Mark read</button>}</div>
                   <div className="max-h-[320px] overflow-y-auto p-2">
+                    {unreadSupportThreads > 0 && <button type="button" onClick={() => { setTab("support"); setNotificationsOpen(false); }} className="w-full rounded-lg px-3 py-3 text-left hover:bg-[var(--bg-elevated)]"><b className="text-[12px]">New support chats</b><p className="text-[11px] text-[var(--text-muted)]">{unreadSupportThreads} unread conversation{unreadSupportThreads === 1 ? "" : "s"}</p></button>}
                     {pendingWithdrawals > 0 && <button type="button" onClick={() => { setTab("withdrawals"); setNotificationsOpen(false); }} className="w-full rounded-lg px-3 py-3 text-left hover:bg-[var(--bg-elevated)]"><b className="text-[12px]">Pending withdrawals</b><p className="text-[11px] text-[var(--text-muted)]">{pendingWithdrawals} request{pendingWithdrawals === 1 ? "" : "s"} awaiting action</p></button>}
                     {pendingDeposits > 0 && <button type="button" onClick={() => { setTab("payments"); setNotificationsOpen(false); }} className="w-full rounded-lg px-3 py-3 text-left hover:bg-[var(--bg-elevated)]"><b className="text-[12px]">Pending deposits</b><p className="text-[11px] text-[var(--text-muted)]">{pendingDeposits} deposit{pendingDeposits === 1 ? "" : "s"} awaiting confirmation</p></button>}
                     {adminNotificationCount === 0 && <p className="px-3 py-5 text-center text-[11px] text-[var(--text-muted)]">No pending admin alerts.</p>}
@@ -508,11 +553,14 @@ export const AdminPage: React.FC = () => {
                           <button
                             key={thread.id}
                             type="button"
-                            onClick={() => setSelectedSupportThreadId(thread.id)}
+                            onClick={() => void markSupportThreadRead(thread.id)}
                             className={`w-full border-b border-[var(--border-subtle)] px-4 py-3 text-left ${selectedSupportThreadId === thread.id ? "bg-[var(--gold-tint)]" : "hover:bg-[var(--bg-elevated)]"}`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <b className="truncate text-[12px]">{thread.subject}</b>
+                              <b className="flex min-w-0 items-center gap-2 truncate text-[12px]">
+                                {thread.unread_for_admin && <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--danger)]" />}
+                                <span className="truncate">{thread.subject}</span>
+                              </b>
                               <Status status={thread.status} />
                             </div>
                             <p className="mt-1 truncate text-[10px] text-[var(--text-muted)]">{profileDisplayName(profile)} · {thread.type}</p>

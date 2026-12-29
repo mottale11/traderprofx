@@ -280,8 +280,65 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     })
   );
 
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
+    {
+      id: "support-greeting",
+      sender: "support",
+      author: "Traderprofx Desk",
+      text: "Hello! Please send your message and a support specialist will join this conversation.",
+      timestamp: Date.now(),
+    },
+  ]);
   const supportChatThreadId = useRef<string | null>(null);
+
+  const loadSupportChat = useCallback(async (isActive: () => boolean = () => true) => {
+    const client = supabase;
+    if (!isSupabaseConfigured || !client) return;
+
+    const sessionResult = await client.auth.getSession();
+    const userId = sessionResult.data.session?.user.id;
+    if (!isActive() || !userId) return;
+
+    const threadsResult = await client
+      .from("support_threads")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("type", "chat")
+      .order("updated_at", { ascending: false })
+      .limit(1);
+
+    const threadId = threadsResult.data?.[0]?.id as string | undefined;
+    if (!threadId) {
+      supportChatThreadId.current = null;
+      return;
+    }
+
+    supportChatThreadId.current = threadId;
+    const messagesResult = await client
+      .from("support_messages")
+      .select("id,sender_role,message,created_at")
+      .eq("thread_id", threadId)
+      .order("created_at", { ascending: true });
+
+    if (!isActive()) return;
+
+    setChatMessages([
+      {
+        id: "support-greeting",
+        sender: "support",
+        author: "Traderprofx Desk",
+        text: "Hello! Please send your message and a support specialist will join this conversation.",
+        timestamp: Date.now(),
+      },
+      ...(messagesResult.data ?? []).map((message) => ({
+        id: message.id,
+        sender: message.sender_role === "support" ? "support" as const : "user" as const,
+        author: message.sender_role === "support" ? "Traderprofx Desk" : user.name,
+        text: message.message,
+        timestamp: new Date(message.created_at).getTime(),
+      })),
+    ]);
+  }, [user.name]);
 
   const syncAccountData = useCallback(async (isActive: () => boolean = () => true) => {
     const client = supabase;
@@ -460,6 +517,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const isActive = () => active;
 
     void syncAccountData(isActive);
+    void loadSupportChat(isActive);
 
     const authSubscription = client.auth.onAuthStateChange((_event, session) => {
       setIsAuthenticated(Boolean(session));
@@ -468,8 +526,19 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setPositions([]);
         setTransactions([]);
         setNotifications([]);
+        supportChatThreadId.current = null;
+        setChatMessages([
+          {
+            id: "support-greeting",
+            sender: "support",
+            author: "Traderprofx Desk",
+            text: "Hello! Please send your message and a support specialist will join this conversation.",
+            timestamp: Date.now(),
+          },
+        ]);
       } else {
         void syncAccountData(isActive);
+        void loadSupportChat(isActive);
       }
     });
 
@@ -495,6 +564,16 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
         { event: "*", schema: "public", table: "notifications" },
         () => void syncAccountData(isActive),
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "support_threads" },
+        () => void loadSupportChat(isActive),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "support_messages" },
+        () => void loadSupportChat(isActive),
+      )
       .subscribe();
 
     return () => {
@@ -502,7 +581,7 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
       authSubscription.data.subscription.unsubscribe();
       client.removeChannel(dataChannel);
     };
-  }, [syncAccountData]);
+  }, [syncAccountData, loadSupportChat]);
 
   // Persist core user settings
   useEffect(() => {
@@ -1422,58 +1501,44 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     setChatMessages((prev) => [...prev, userMsg]);
 
-    window.setTimeout(async () => {
-      const lower = clean.toLowerCase();
-      let reply =
-        "Thank you for contacting Traderprofx Support. A specialist has reviewed your request and updated your ticket.";
-      if (lower.includes("deposit") || lower.includes("fund")) {
-        reply =
-          "Instant deposits are supported via M-Pesa, USDT (TRC20/ERC20), and Visa/Mastercard with 0% platform fees. Visit the Deposit page to fund your Real wallet.";
-      } else if (lower.includes("withdraw") || lower.includes("payout")) {
-        reply =
-          "Withdrawals are processed within 15 minutes via M-Pesa or USDT (TRC20) for verified accounts. Ensure your Real account balance covers the requested amount.";
-      } else if (lower.includes("auto") || lower.includes("bot") || lower.includes("multiplier")) {
-        reply =
-          "In AUTO mode, set your Target Profit, Stop Loss, and Martingale Multiplier before clicking your preferred contract direction to run an automated sequence.";
+    void (async () => {
+      const client = supabase;
+      if (!isSupabaseConfigured || !client) return;
+
+      const { data: userData } = await client.auth.getUser();
+      const userId = userData.user?.id;
+      if (!userId) return;
+
+      if (!supportChatThreadId.current) {
+        const { data: thread, error: threadError } = await client
+          .from("support_threads")
+          .insert({
+            user_id: userId,
+            type: "chat",
+            subject: "Live support conversation",
+            status: "open",
+          })
+          .select("id")
+          .single();
+        if (threadError || !thread) return;
+        supportChatThreadId.current = thread.id;
       }
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: createUniqueId("MSG"),
-          sender: "support",
-          author: "Traderprofx Desk",
-          text: reply,
-          timestamp: Date.now(),
-        },
-      ]);
-      if (supabase) {
-        const { data: userData } = await supabase.auth.getUser();
-        const userId = userData.user?.id;
-        if (userId) {
-          if (!supportChatThreadId.current) {
-            const { data: thread } = await supabase
-              .from("support_threads")
-              .insert({
-                user_id: userId,
-                type: "chat",
-                subject: "Live support conversation",
-                status: "open",
-              })
-              .select("id")
-              .single();
-            supportChatThreadId.current = thread?.id ?? null;
-          }
-          if (supportChatThreadId.current) {
-            await supabase.from("support_messages").insert({
-              thread_id: supportChatThreadId.current,
-              sender_id: userId,
-              sender_role: "user",
-              message: clean,
-            });
-          }
-        }
+
+      const { error: messageError } = await client.from("support_messages").insert({
+        thread_id: supportChatThreadId.current,
+        sender_id: userId,
+        sender_role: "user",
+        message: clean,
+      });
+      if (messageError) {
+        setChatMessages((prev) => prev.filter((message) => message.id !== userMsg.id));
+        return;
       }
-    }, 650);
+      await client
+        .from("support_threads")
+        .update({ status: "open", updated_at: new Date().toISOString() })
+        .eq("id", supportChatThreadId.current);
+    })();
   }, [user.name]);
 
   const logout = useCallback(() => {

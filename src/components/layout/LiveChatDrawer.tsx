@@ -38,7 +38,7 @@ export const LiveChatDrawer: React.FC = () => {
               Live Support
             </div>
             <div className="text-[11px] font-medium text-[var(--success)]">
-              Traderprofx Desk · Online
+              Traderprofx Desk · Human support
             </div>
           </div>
         </div>
