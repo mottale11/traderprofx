@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownRight,
@@ -9,6 +9,7 @@ import {
   Download,
   LayoutDashboard,
   Menu,
+  MessageSquare,
   Moon,
   Search,
   Settings,
@@ -21,7 +22,7 @@ import { useTrading } from "../../context/TradingContext";
 import { supabase } from "../../services/supabase/client";
 import { PalOptionLogo } from "../ui/PalOptionLogo";
 
-type Tab = "overview" | "users" | "payments" | "withdrawals" | "trades" | "reports" | "settings";
+type Tab = "overview" | "users" | "payments" | "withdrawals" | "trades" | "reports" | "support" | "settings";
 
 interface ProfileRow {
   id: string;
@@ -75,6 +76,25 @@ interface TradeRow {
   created_at: string;
 }
 
+interface SupportThreadRow {
+  id: string;
+  user_id: string;
+  type: "request" | "chat";
+  subject: string;
+  status: "open" | "pending" | "resolved" | "closed";
+  created_at: string;
+  updated_at: string;
+}
+
+interface SupportMessageRow {
+  id: string;
+  thread_id: string;
+  sender_id: string | null;
+  sender_role: "user" | "support";
+  message: string;
+  created_at: string;
+}
+
 export const AdminPage: React.FC = () => {
   const { theme, toggleTheme, pushToast } = useTrading();
   const [tab, setTab] = useState<Tab>("overview");
@@ -87,10 +107,20 @@ export const AdminPage: React.FC = () => {
   const [deposits, setDeposits] = useState<DepositRow[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRow[]>([]);
   const [trades, setTrades] = useState<TradeRow[]>([]);
+  const [supportThreads, setSupportThreads] = useState<SupportThreadRow[]>([]);
+  const [supportMessages, setSupportMessages] = useState<SupportMessageRow[]>([]);
+  const [selectedSupportThreadId, setSelectedSupportThreadId] = useState("");
+  const [supportReply, setSupportReply] = useState("");
   const [payoutPercentage, setPayoutPercentage] = useState("20");
   const [tradingEnabled, setTradingEnabled] = useState(false);
   const [minimumStake, setMinimumStake] = useState("1");
   const [mpesaProvider, setMpesaProvider] = useState<"payhero" | "daraja">("payhero");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
+    typeof Notification === "undefined" ? "denied" : Notification.permission,
+  );
+  const [dismissedNotificationCount, setDismissedNotificationCount] = useState(0);
+  const previouslyNotifiedCount = useRef(0);
 
   const loadData = async () => {
     if (!supabase) {
@@ -100,7 +130,7 @@ export const AdminPage: React.FC = () => {
     }
     setLoading(true);
     setLoadError("");
-    const [profilesRes, walletsRes, depositsRes, withdrawalsRes, tradesRes, settingsRes, providerRes] =
+    const [profilesRes, walletsRes, depositsRes, withdrawalsRes, tradesRes, settingsRes, providerRes, supportThreadsRes, supportMessagesRes] =
       await Promise.all([
         supabase.from("profiles").select("*").order("created_at", { ascending: false }),
         supabase.from("wallets").select("*"),
@@ -109,6 +139,8 @@ export const AdminPage: React.FC = () => {
         supabase.from("trades").select("*").order("created_at", { ascending: false }).limit(250),
         supabase.from("trade_settings").select("*").eq("id", true).maybeSingle(),
         supabase.from("platform_settings").select("setting_value").eq("setting_key", "mpesa_provider").maybeSingle(),
+        supabase.from("support_threads").select("*").order("updated_at", { ascending: false }),
+        supabase.from("support_messages").select("*").order("created_at", { ascending: true }),
       ]);
 
     const firstError =
@@ -117,7 +149,9 @@ export const AdminPage: React.FC = () => {
       depositsRes.error ??
       withdrawalsRes.error ??
       tradesRes.error ??
-      settingsRes.error;
+      settingsRes.error ??
+      supportThreadsRes.error ??
+      supportMessagesRes.error;
 
     if (firstError) {
       setLoadError(firstError.message);
@@ -127,6 +161,11 @@ export const AdminPage: React.FC = () => {
       setDeposits((depositsRes.data ?? []) as DepositRow[]);
       setWithdrawals((withdrawalsRes.data ?? []) as WithdrawalRow[]);
       setTrades((tradesRes.data ?? []) as TradeRow[]);
+      setSupportThreads((supportThreadsRes.data ?? []) as SupportThreadRow[]);
+      setSupportMessages((supportMessagesRes.data ?? []) as SupportMessageRow[]);
+      if (!selectedSupportThreadId && (supportThreadsRes.data?.length ?? 0) > 0) {
+        setSelectedSupportThreadId((supportThreadsRes.data as SupportThreadRow[])[0].id);
+      }
       if (settingsRes.data) {
         setPayoutPercentage(String(settingsRes.data.payout_percentage));
         setMinimumStake(String(settingsRes.data.minimum_stake));
@@ -148,6 +187,13 @@ export const AdminPage: React.FC = () => {
     () => new Map(profiles.map((profile) => [profile.id, profile])),
     [profiles],
   );
+  const profileDisplayName = (profile: ProfileRow | undefined) => {
+    if (!profile) return "-";
+    const fullName = profile.full_name?.trim();
+    if (fullName) return fullName;
+    const emailName = profile.email?.split("@")[0]?.trim();
+    return emailName || "Unnamed user";
+  };
   const walletById = useMemo(
     () => new Map(wallets.map((wallet) => [wallet.user_id, wallet])),
     [wallets],
@@ -234,6 +280,40 @@ export const AdminPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const sendSupportReply = async () => {
+    if (!supabase || !selectedSupportThreadId || !supportReply.trim()) return;
+    const { data: userData } = await supabase.auth.getUser();
+    const { error } = await supabase.from("support_messages").insert({
+      thread_id: selectedSupportThreadId,
+      sender_id: userData.user?.id ?? null,
+      sender_role: "support",
+      message: supportReply.trim(),
+    });
+    if (error) {
+      pushToast({ title: "Reply not sent", description: error.message, variant: "danger" });
+      return;
+    }
+    await supabase
+      .from("support_threads")
+      .update({ status: "pending", updated_at: new Date().toISOString() })
+      .eq("id", selectedSupportThreadId);
+    setSupportReply("");
+    await loadData();
+  };
+
+  const updateSupportStatus = async (status: SupportThreadRow["status"]) => {
+    if (!supabase || !selectedSupportThreadId) return;
+    const { error } = await supabase
+      .from("support_threads")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", selectedSupportThreadId);
+    if (error) {
+      pushToast({ title: "Status not updated", description: error.message, variant: "danger" });
+      return;
+    }
+    await loadData();
+  };
+
   const nav: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: "users", label: "Users", icon: <Users className="h-4 w-4" /> },
@@ -241,6 +321,7 @@ export const AdminPage: React.FC = () => {
     { id: "withdrawals", label: "Withdrawals", icon: <Banknote className="h-4 w-4" /> },
     { id: "trades", label: "Trade activity", icon: <Activity className="h-4 w-4" /> },
     { id: "reports", label: "Reports", icon: <ArrowDownRight className="h-4 w-4" /> },
+    { id: "support", label: "Support", icon: <MessageSquare className="h-4 w-4" /> },
   ];
 
   const title = tab === "settings" ? "Settings" : nav.find((item) => item.id === tab)?.label ?? "Overview";
@@ -266,6 +347,7 @@ export const AdminPage: React.FC = () => {
           ? [
               ["Completed deposits", money(completedDeposits), <ArrowDownRight />],
               ["Completed withdrawals", money(completedWithdrawals), <ArrowUpRight />],
+              ["Platform profit", money(platformProfit), <ShieldCheck />],
               ["Wallets", String(wallets.length), <WalletCards />],
               ["Trade records", String(trades.length), <Activity />],
             ]
@@ -276,7 +358,7 @@ export const AdminPage: React.FC = () => {
               ["Open trades", String(trades.filter((row) => row.status === "open" || row.status === "pending").length), <Activity />],
             ];
     return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
       {items.map(([label, value, icon]) => (
         <div key={label} className="rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] p-4">
           <div className="flex justify-between text-[12px] text-[var(--text-muted)]"><span>{label}</span><span className="text-[var(--gold-primary)]">{icon}</span></div>
@@ -299,6 +381,32 @@ export const AdminPage: React.FC = () => {
   const completedDeposits = deposits.filter((row) => row.status === "completed").reduce((sum, row) => sum + Number(row.amount), 0);
   const completedWithdrawals = withdrawals.filter((row) => row.status === "completed").reduce((sum, row) => sum + Number(row.amount), 0);
   const pendingWithdrawals = withdrawals.filter((row) => row.status === "pending").length;
+  const pendingDeposits = deposits.filter((row) => row.status === "pending").length;
+  const adminNotificationCount = pendingWithdrawals + pendingDeposits;
+  const unreadAdminNotificationCount = Math.max(adminNotificationCount - dismissedNotificationCount, 0);
+  const platformProfit = -trades
+    .filter((trade) => ["won", "lost", "refunded"].includes(trade.status) && trade.profit_loss != null)
+    .reduce((sum, trade) => sum + Number(trade.profit_loss || 0), 0);
+
+  useEffect(() => {
+    if (typeof Notification === "undefined" || notificationPermission !== "granted") {
+      previouslyNotifiedCount.current = adminNotificationCount;
+      return;
+    }
+    if (adminNotificationCount > previouslyNotifiedCount.current) {
+      new Notification("Traderprofx admin alert", {
+        body: `${adminNotificationCount} pending deposit or withdrawal request${adminNotificationCount === 1 ? "" : "s"} need attention.`,
+      });
+    }
+    previouslyNotifiedCount.current = adminNotificationCount;
+  }, [adminNotificationCount, notificationPermission]);
+
+  const enableNotifications = async () => {
+    setNotificationsOpen((open) => !open);
+    if (typeof Notification === "undefined" || Notification.permission !== "default") return;
+    const permission = await Notification.requestPermission();
+    setNotificationPermission(permission);
+  };
 
   const Sidebar = () => (
     <aside className="flex h-full flex-col border-r border-[var(--border-main)] bg-[var(--bg-secondary)]">
@@ -327,7 +435,21 @@ export const AdminPage: React.FC = () => {
       <main className="min-w-0 flex-1">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[var(--border-main)] bg-[var(--bg-main)]/95 px-4 md:px-6">
           <div className="flex items-center gap-3"><button type="button" onClick={() => setMenu(true)} className="md:hidden"><Menu className="h-5 w-5" /></button><div><p className="text-[11px] text-[var(--text-muted)]">Traderprofx</p><h1 className="text-[15px] font-bold">{title}</h1></div></div>
-          <div className="flex items-center gap-2"><div className="relative hidden sm:block"><Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records..." className="h-9 w-48 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] pl-8 pr-3 text-[12px] outline-none" /></div><button type="button" onClick={toggleTheme} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-main)]">{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button><button type="button" className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-main)]"><Bell className="h-4 w-4" /><span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--danger)]" /></button></div>
+          <div className="flex items-center gap-2"><div className="relative hidden sm:block"><Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search records..." className="h-9 w-48 rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] pl-8 pr-3 text-[12px] outline-none" /></div><button type="button" onClick={toggleTheme} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-main)]">{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
+            <div className="relative">
+              <button type="button" onClick={() => void enableNotifications()} aria-label="Admin notifications" aria-expanded={notificationsOpen} className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-main)]"><Bell className="h-4 w-4" />{unreadAdminNotificationCount > 0 && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-[var(--danger)] px-1 text-[9px] font-bold leading-4 text-white">{unreadAdminNotificationCount}</span>}</button>
+              {notificationsOpen && (
+                <div className="absolute right-0 top-11 z-50 w-[300px] rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] shadow-xl">
+                  <div className="flex items-center justify-between border-b border-[var(--border-main)] px-4 py-3"><div><b className="text-[13px]">Notifications</b><p className="text-[10px] text-[var(--text-muted)]">{typeof Notification === "undefined" ? "Browser notifications unavailable" : notificationPermission === "granted" ? "Browser alerts enabled" : "Click to enable browser alerts"}</p></div>{adminNotificationCount > 0 && <button type="button" onClick={() => setDismissedNotificationCount(adminNotificationCount)} className="text-[10px] font-semibold text-[var(--gold-primary)]">Mark read</button>}</div>
+                  <div className="max-h-[320px] overflow-y-auto p-2">
+                    {pendingWithdrawals > 0 && <button type="button" onClick={() => { setTab("withdrawals"); setNotificationsOpen(false); }} className="w-full rounded-lg px-3 py-3 text-left hover:bg-[var(--bg-elevated)]"><b className="text-[12px]">Pending withdrawals</b><p className="text-[11px] text-[var(--text-muted)]">{pendingWithdrawals} request{pendingWithdrawals === 1 ? "" : "s"} awaiting action</p></button>}
+                    {pendingDeposits > 0 && <button type="button" onClick={() => { setTab("payments"); setNotificationsOpen(false); }} className="w-full rounded-lg px-3 py-3 text-left hover:bg-[var(--bg-elevated)]"><b className="text-[12px]">Pending deposits</b><p className="text-[11px] text-[var(--text-muted)]">{pendingDeposits} deposit{pendingDeposits === 1 ? "" : "s"} awaiting confirmation</p></button>}
+                    {adminNotificationCount === 0 && <p className="px-3 py-5 text-center text-[11px] text-[var(--text-muted)]">No pending admin alerts.</p>}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </header>
         <div className="mx-auto max-w-[1500px] p-4 md:p-6">
           <div className="mb-5 flex items-end justify-between"><div><p className="text-[12px] text-[var(--text-muted)]">Live database overview</p><h2 className="mt-1 text-[22px] font-bold">{title}</h2></div><button type="button" onClick={exportData} disabled={deposits.length === 0} className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border-main)] px-3 text-[12px] font-semibold disabled:opacity-40"><Download className="h-3.5 w-3.5 text-[var(--gold-primary)]" />Export</button></div>
@@ -340,7 +462,7 @@ export const AdminPage: React.FC = () => {
                 <div className="space-y-3">
                   <MetricCards />
                   <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                    <TableCard title="Recent users" subtitle="Profiles from Supabase" headers={["User","Status","Joined"]} rows={filteredProfiles.slice(0,8).map((profile)=><tr key={profile.id}><td className="px-4 py-3"><b>{profile.full_name||"Unnamed user"}</b><div className="text-[10px] text-[var(--text-muted)]">{profile.email}</div></td><td className="px-4 py-3"><Status status={profile.account_status==="suspended"?"Suspended":profile.verification_status==="verified"?"Verified":profile.verification_status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(profile.created_at).toLocaleDateString()}</td></tr>)}/>
+                    <TableCard title="Recent users" subtitle="Profiles from Supabase" headers={["User","Status","Joined"]} rows={filteredProfiles.slice(0,8).map((profile)=><tr key={profile.id}><td className="px-4 py-3"><b>{profileDisplayName(profile)}</b><div className="text-[10px] text-[var(--text-muted)]">{profile.email}</div></td><td className="px-4 py-3"><Status status={profile.account_status==="suspended"?"Suspended":profile.verification_status==="verified"?"Verified":profile.verification_status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(profile.created_at).toLocaleDateString()}</td></tr>)}/>
                     <TableCard title="Recent withdrawals" subtitle="Live payout requests" headers={["Request","Amount","Status"]} rows={filteredWithdrawals.slice(0,8).map((row)=><tr key={row.id}><td className="px-4 py-3 font-mono-num">{row.id}</td><td className="px-4 py-3 font-bold">{money(row.amount)}</td><td className="px-4 py-3"><Status status={row.status}/></td></tr>)}/>
                   </div>
                 </div>
@@ -348,7 +470,7 @@ export const AdminPage: React.FC = () => {
               {tab === "users" && (
                 <TableCard title="All users" subtitle="Customer profiles and wallet balances" headers={["User","Wallet","Country","Status","Joined"]} rows={filteredProfiles.map((profile) => {
                   const wallet = walletById.get(profile.id);
-                  return <tr key={profile.id}><td className="px-4 py-3"><b>{profile.full_name || "Unnamed user"}</b><div className="text-[10px] text-[var(--text-muted)]">{profile.email}</div></td><td className="px-4 py-3 font-bold">{money(wallet?.available_balance ?? 0)}</td><td className="px-4 py-3 text-[var(--text-secondary)]">{profile.phone_number || "-"}</td><td className="px-4 py-3"><Status status={profile.account_status === "suspended" ? "Suspended" : profile.verification_status} /></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(profile.created_at).toLocaleDateString()}</td></tr>;
+                  return <tr key={profile.id}><td className="px-4 py-3"><b>{profileDisplayName(profile)}</b><div className="text-[10px] text-[var(--text-muted)]">{profile.email}</div></td><td className="px-4 py-3 font-bold">{money(wallet?.available_balance ?? 0)}</td><td className="px-4 py-3 text-[var(--text-secondary)]">{profile.phone_number || "-"}</td><td className="px-4 py-3"><Status status={profile.account_status === "suspended" ? "Suspended" : profile.verification_status} /></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(profile.created_at).toLocaleDateString()}</td></tr>;
                 })}/>
               )}
               {tab === "payments" && (
@@ -359,18 +481,85 @@ export const AdminPage: React.FC = () => {
                   <MetricCards />
                   <TableCard title="Withdrawal requests" subtitle="Manual M-Pesa payout processing" headers={["Request","User","Amount","Destination","Status","Created",""]} rows={filteredWithdrawals.map((row)=>{
                     const profile = profileById.get(row.user_id);
-                    return <tr key={row.id}><td className="px-4 py-3 font-mono-num">{row.id}</td><td className="px-4 py-3"><b>{profile?.full_name || "-"}</b><div className="text-[10px] text-[var(--text-muted)]">{profile?.email || ""}</div></td><td className="px-4 py-3 font-bold">{money(row.amount)}</td><td className="px-4 py-3">{row.phone_number || "-"}</td><td className="px-4 py-3"><Status status={row.status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(row.created_at).toLocaleString()}</td><td className="px-4 py-3">{row.status==="pending"&&<div className="flex justify-end gap-2"><button type="button" onClick={()=>void handleWithdrawal(row.id,"approve")} className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-[11px] font-bold text-white">Approve</button><button type="button" onClick={()=>void handleWithdrawal(row.id,"reject")} className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-[11px]">Reject</button></div>}{row.status==="approved"&&<button type="button" onClick={()=>void handleWithdrawal(row.id,"complete")} className="rounded-lg bg-[var(--gold-primary)] px-3 py-1.5 text-[11px] font-bold text-[#111318]">Mark paid</button>}</td></tr>;
+                    return <tr key={row.id}><td className="px-4 py-3 font-mono-num">{row.id}</td><td className="px-4 py-3"><b>{profileDisplayName(profile)}</b><div className="text-[10px] text-[var(--text-muted)]">{profile?.email || ""}</div></td><td className="px-4 py-3 font-bold">{money(row.amount)}</td><td className="px-4 py-3">{row.phone_number || "-"}</td><td className="px-4 py-3"><Status status={row.status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(row.created_at).toLocaleString()}</td><td className="px-4 py-3">{row.status==="pending"&&<div className="flex justify-end gap-2"><button type="button" onClick={()=>void handleWithdrawal(row.id,"approve")} className="rounded-lg bg-[var(--success)] px-3 py-1.5 text-[11px] font-bold text-white">Approve</button><button type="button" onClick={()=>void handleWithdrawal(row.id,"reject")} className="rounded-lg border border-[var(--border-main)] px-3 py-1.5 text-[11px]">Reject</button></div>}{row.status==="approved"&&<button type="button" onClick={()=>void handleWithdrawal(row.id,"complete")} className="rounded-lg bg-[var(--gold-primary)] px-3 py-1.5 text-[11px] font-bold text-[#111318]">Mark paid</button>}</td></tr>;
                   })}/>
                 </div>
               )}
               {tab === "trades" && (
                 <TableCard title="Trade activity" subtitle="Server-authoritative trade records" headers={["Trade","User","Symbol","Type","Stake","P/L","Status","Created"]} rows={trades.filter((row)=>`${row.id} ${row.symbol} ${row.status}`.toLowerCase().includes(search.toLowerCase())).map((row)=>{
                   const profile = profileById.get(row.user_id);
-                  return <tr key={row.id}><td className="px-4 py-3 font-mono-num">{row.id}</td><td className="px-4 py-3">{profile?.full_name || "-"}</td><td className="px-4 py-3">{row.symbol}</td><td className="px-4 py-3 capitalize">{row.trade_type.replace("_"," / ")}</td><td className="px-4 py-3 font-bold">{money(row.stake)}</td><td className="px-4 py-3">{row.profit_loss == null ? "-" : money(row.profit_loss)}</td><td className="px-4 py-3"><Status status={row.status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(row.created_at).toLocaleString()}</td></tr>;
+                  return <tr key={row.id}><td className="px-4 py-3 font-mono-num">{row.id}</td><td className="px-4 py-3">{profileDisplayName(profile)}</td><td className="px-4 py-3">{row.symbol}</td><td className="px-4 py-3 capitalize">{row.trade_type.replace("_"," / ")}</td><td className="px-4 py-3 font-bold">{money(row.stake)}</td><td className="px-4 py-3">{row.profit_loss == null ? "-" : money(row.profit_loss)}</td><td className="px-4 py-3"><Status status={row.status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(row.created_at).toLocaleString()}</td></tr>;
                 })}/>
               )}
               {tab === "reports" && (
                 <MetricCards />
+              )}
+              {tab === "support" && (
+                <div className="grid min-h-[600px] grid-cols-1 overflow-hidden rounded-xl border border-[var(--border-main)] bg-[var(--bg-card)] lg:grid-cols-[320px_1fr]">
+                  <div className="border-b border-[var(--border-main)] lg:border-b-0 lg:border-r">
+                    <div className="border-b border-[var(--border-main)] px-4 py-3">
+                      <h3 className="text-[14px] font-bold">Support inbox</h3>
+                      <p className="text-[11px] text-[var(--text-muted)]">{supportThreads.length} thread{supportThreads.length === 1 ? "" : "s"}</p>
+                    </div>
+                    <div className="max-h-[520px] overflow-y-auto">
+                      {supportThreads.map((thread) => {
+                        const profile = profileById.get(thread.user_id);
+                        return (
+                          <button
+                            key={thread.id}
+                            type="button"
+                            onClick={() => setSelectedSupportThreadId(thread.id)}
+                            className={`w-full border-b border-[var(--border-subtle)] px-4 py-3 text-left ${selectedSupportThreadId === thread.id ? "bg-[var(--gold-tint)]" : "hover:bg-[var(--bg-elevated)]"}`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <b className="truncate text-[12px]">{thread.subject}</b>
+                              <Status status={thread.status} />
+                            </div>
+                            <p className="mt-1 truncate text-[10px] text-[var(--text-muted)]">{profileDisplayName(profile)} · {thread.type}</p>
+                          </button>
+                        );
+                      })}
+                      {supportThreads.length === 0 && <p className="p-5 text-center text-[11px] text-[var(--text-muted)]">No support requests or conversations.</p>}
+                    </div>
+                  </div>
+                  <div className="flex min-h-[520px] flex-col">
+                    {supportThreads.find((thread) => thread.id === selectedSupportThreadId) ? (
+                      <>
+                        {(() => {
+                          const thread = supportThreads.find((item) => item.id === selectedSupportThreadId)!;
+                          const messages = supportMessages.filter((message) => message.thread_id === thread.id);
+                          return (
+                            <>
+                              <div className="flex items-center justify-between border-b border-[var(--border-main)] px-4 py-3">
+                                <div><h3 className="text-[14px] font-bold">{thread.subject}</h3><p className="text-[10px] text-[var(--text-muted)]">{profileDisplayName(profileById.get(thread.user_id))} · {thread.type}</p></div>
+                                <select value={thread.status} onChange={(event) => void updateSupportStatus(event.target.value as SupportThreadRow["status"])} className="h-8 rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-2 text-[11px]">
+                                  <option value="open">Open</option><option value="pending">Pending</option><option value="resolved">Resolved</option><option value="closed">Closed</option>
+                                </select>
+                              </div>
+                              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                                {messages.map((message) => (
+                                  <div key={message.id} className={`flex ${message.sender_role === "support" ? "justify-end" : "justify-start"}`}>
+                                    <div className={`max-w-[82%] rounded-xl px-3 py-2 ${message.sender_role === "support" ? "bg-[var(--gold-primary)] text-[#111318]" : "border border-[var(--border-subtle)] bg-[var(--bg-input)]"}`}>
+                                      <p className="text-[12px] whitespace-pre-wrap">{message.message}</p>
+                                      <p className={`mt-1 text-[9px] ${message.sender_role === "support" ? "text-[#111318]/70" : "text-[var(--text-muted)]"}`}>{message.sender_role === "support" ? "Support" : "Customer"} · {new Date(message.created_at).toLocaleString()}</p>
+                                    </div>
+                                  </div>
+                                ))}
+                                {messages.length === 0 && <p className="text-center text-[11px] text-[var(--text-muted)]">No messages in this thread.</p>}
+                              </div>
+                              <div className="flex gap-2 border-t border-[var(--border-main)] p-3">
+                                <textarea value={supportReply} onChange={(event) => setSupportReply(event.target.value)} rows={2} placeholder="Reply to customer..." className="min-h-10 flex-1 resize-none rounded-lg border border-[var(--border-main)] bg-[var(--bg-input)] px-3 py-2 text-[12px] outline-none" />
+                                <button type="button" disabled={!supportReply.trim()} onClick={() => void sendSupportReply()} className="self-end rounded-lg bg-[var(--gold-primary)] px-4 py-2 text-[12px] font-bold text-[#111318] disabled:opacity-40">Send</button>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--text-muted)]">Select a support thread.</div>
+                    )}
+                  </div>
+                </div>
               )}
               {tab === "settings" && (
                 <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">

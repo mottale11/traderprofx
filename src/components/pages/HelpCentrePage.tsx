@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ArrowLeft, ChevronDown, HelpCircle, Search } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
+import { supabase } from "../../services/supabase/client";
 
 const FAQS = [
   {
@@ -34,9 +35,32 @@ export const HelpCentrePage: React.FC = () => {
       f.a.toLowerCase().includes(search.toLowerCase())
   );
 
-  const submitTicket = (e: React.FormEvent) => {
+  const submitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subject.trim()) return;
+    if (supabase) {
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData.user) {
+        const { data: thread, error: threadError } = await supabase
+          .from("support_threads")
+          .insert({
+            user_id: userData.user.id,
+            type: "request",
+            subject: subject.trim(),
+            status: "open",
+          })
+          .select("id")
+          .single();
+        if (!threadError && thread) {
+          await supabase.from("support_messages").insert({
+            thread_id: thread.id,
+            sender_id: userData.user.id,
+            sender_role: "user",
+            message: details.trim() || subject.trim(),
+          });
+        }
+      }
+    }
     pushToast({
       title: "Support Ticket Created",
       description: `Ticket "${subject}" assigned to Traderprofx Desk.`,
