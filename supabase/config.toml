@@ -26,3 +26,12 @@ verify_jwt = false
 
 [functions.market-data-health]
 verify_jwt = false
+
+[functions.initiate-crypto-deposit]
+verify_jwt = false
+
+[functions.nowpayments-ipn]
+verify_jwt = false
+
+[functions.get-crypto-deposit-status]
+verify_jwt = false

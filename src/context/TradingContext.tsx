@@ -54,6 +54,21 @@ interface DepositStatusResult {
   failureReason: string | null;
 }
 
+export interface CryptoDepositResult {
+  ok: boolean;
+  depositId?: string;
+  paymentId?: string;
+  payAddress?: string;
+  payAmount?: number;
+  payCurrency?: string;
+  amountUsd?: number;
+  expiresAt?: string | null;
+  paymentStatus?: string;
+  status?: "pending" | "completed" | "failed" | "expired" | "cancelled";
+  receiptNumber?: string | null;
+  failureReason?: string | null;
+}
+
 interface TradingContextValue {
   // Navigation & UI
   activePage: AppPage;
@@ -87,6 +102,8 @@ interface TradingContextValue {
   resetDemoBalance: () => void;
   depositFunds: (amount: number, method: string, account: AccountType, phoneNumber: string, idempotencyKey: string) => Promise<DepositInitiationResult>;
   checkDepositStatus: (depositId?: string) => Promise<DepositStatusResult | null>;
+  initiateCryptoDeposit: (amount: number, payCurrency: string, idempotencyKey: string) => Promise<CryptoDepositResult>;
+  checkCryptoDepositStatus: (depositId?: string) => Promise<CryptoDepositResult | null>;
   withdrawFunds: (amount: number, method: string, destination: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Market & Chart
@@ -1412,6 +1429,139 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, []);
 
+  const initiateCryptoDeposit = useCallback(
+    async (
+      amount: number,
+      payCurrency: string,
+      idempotencyKey: string,
+    ): Promise<CryptoDepositResult> => {
+      if (!isSupabaseConfigured || !supabase) {
+        pushToast({
+          title: "Database Not Configured",
+          description: "Connect Supabase and NOWPayments before initiating crypto deposits.",
+          variant: "danger",
+        });
+        return { ok: false };
+      }
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData.session?.access_token) {
+          pushToast({
+            title: "Sign In Required",
+            description: "Please sign in to your Real account before starting a crypto deposit.",
+            variant: "danger",
+          });
+          return { ok: false };
+        }
+        const { data, error } = await supabase.functions.invoke("initiate-crypto-deposit", {
+          body: {
+            amount,
+            pay_currency: payCurrency,
+          },
+          headers: { "x-idempotency-key": idempotencyKey },
+        });
+        if (error) {
+          let serverMessage = error.message;
+          if (error.context instanceof Response) {
+            try {
+              const payload = await error.context.clone().json();
+              if (typeof payload?.error === "string") serverMessage = payload.error;
+            } catch {
+              // Keep SDK fallback message.
+            }
+          } else if (error.name === "FunctionsFetchError") {
+            serverMessage =
+              "Unable to reach the crypto deposit Edge Function (initiate-crypto-deposit). Ensure it is deployed.";
+          }
+          pushToast({
+            title: "Deposit Could Not Start",
+            description: serverMessage,
+            variant: "danger",
+          });
+          return { ok: false };
+        }
+        if (!data?.deposit_id || !data?.pay_address || !Number.isFinite(Number(data.pay_amount))) {
+          pushToast({
+            title: "Deposit Could Not Start",
+            description: data?.error ?? "NOWPayments returned an invalid response.",
+            variant: "danger",
+          });
+          return { ok: false };
+        }
+
+        pushToast({
+          title: "Deposit Address Ready",
+          description: `Send ${data.pay_amount} ${String(data.pay_currency ?? payCurrency).toUpperCase()} to the address shown.`,
+          variant: "gold",
+        });
+        return {
+          ok: true,
+          depositId: String(data.deposit_id),
+          paymentId: data.payment_id ? String(data.payment_id) : undefined,
+          payAddress: String(data.pay_address),
+          payAmount: Number(data.pay_amount),
+          payCurrency: String(data.pay_currency ?? payCurrency),
+          amountUsd: Number(data.amount_usd ?? amount),
+          expiresAt: typeof data.expires_at === "string" ? data.expires_at : null,
+          paymentStatus: typeof data.payment_status === "string" ? data.payment_status : "waiting",
+          status: "pending",
+        };
+      } catch {
+        pushToast({
+          title: "Deposit Could Not Start",
+          description: "Unable to contact NOWPayments service. Check your connection and try again.",
+          variant: "danger",
+        });
+        return { ok: false };
+      }
+    },
+    [pushToast],
+  );
+
+  const checkCryptoDepositStatus = useCallback(async (depositId?: string): Promise<CryptoDepositResult | null> => {
+    if (!supabase) return null;
+    try {
+      const { data, error } = await supabase.functions.invoke("get-crypto-deposit-status", {
+        body: depositId ? { deposit_id: depositId } : {},
+      });
+      if (error || !data || !["pending", "completed", "failed", "expired", "cancelled"].includes(data.status)) {
+        return null;
+      }
+      const status = data.status as CryptoDepositResult["status"];
+      if (status === "completed") {
+        const { data: wallet } = await supabase
+          .from("wallets")
+          .select("available_balance")
+          .maybeSingle();
+        if (wallet) {
+          const balance = Number(wallet.available_balance);
+          if (Number.isFinite(balance)) {
+            realBalanceRef.current = balance;
+            setRealBalance(balance);
+          }
+        }
+      }
+      return {
+        ok: true,
+        depositId: String(data.deposit_id),
+        paymentId: data.payment_id ? String(data.payment_id) : undefined,
+        payAddress: typeof data.pay_address === "string" ? data.pay_address : undefined,
+        payAmount: data.pay_amount != null && Number.isFinite(Number(data.pay_amount))
+          ? Number(data.pay_amount)
+          : undefined,
+        payCurrency: typeof data.pay_currency === "string" ? data.pay_currency : undefined,
+        amountUsd: Number(data.amount_usd),
+        expiresAt: typeof data.expires_at === "string" ? data.expires_at : null,
+        paymentStatus: typeof data.payment_status === "string" ? data.payment_status : undefined,
+        status,
+        receiptNumber: typeof data.receipt_number === "string" ? data.receipt_number : null,
+        failureReason: typeof data.failure_reason === "string" ? data.failure_reason : null,
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
   const withdrawFunds = useCallback(
     async (amount: number, method: string, destination: string): Promise<{ ok: boolean; error?: string }> => {
       if (amount <= 0) {
@@ -1593,6 +1743,8 @@ export const TradingProvider: React.FC<{ children: React.ReactNode }> = ({ child
     resetDemoBalance,
     depositFunds,
     checkDepositStatus,
+    initiateCryptoDeposit,
+    checkCryptoDepositStatus,
     withdrawFunds,
     instruments: INSTRUMENTS,
     selectedInstrument,
