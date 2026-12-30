@@ -50,6 +50,12 @@ interface DepositRow {
   mpesa_receipt_number: string | null;
   status: string;
   created_at: string;
+  provider?: string | null;
+  payment_method?: string | null;
+  crypto_currency?: string | null;
+  crypto_amount?: number | null;
+  crypto_address?: string | null;
+  external_payment_id?: string | null;
 }
 
 interface WithdrawalRow {
@@ -99,6 +105,7 @@ interface SupportMessageRow {
 export const AdminPage: React.FC = () => {
   const { theme, toggleTheme, pushToast } = useTrading();
   const [tab, setTab] = useState<Tab>("overview");
+  const [paymentTab, setPaymentTab] = useState<"mpesa" | "crypto">("mpesa");
   const [menu, setMenu] = useState(false);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -518,9 +525,97 @@ export const AdminPage: React.FC = () => {
                   return <tr key={profile.id}><td className="px-4 py-3"><b>{profileDisplayName(profile)}</b><div className="text-[10px] text-[var(--text-muted)]">{profile.email}</div></td><td className="px-4 py-3 font-bold">{money(wallet?.available_balance ?? 0)}</td><td className="px-4 py-3 text-[var(--text-secondary)]">{profile.phone_number || "-"}</td><td className="px-4 py-3"><Status status={profile.account_status === "suspended" ? "Suspended" : profile.verification_status} /></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(profile.created_at).toLocaleDateString()}</td></tr>;
                 })}/>
               )}
-              {tab === "payments" && (
-                <TableCard title="Deposit transactions" subtitle="Daraja-backed customer deposits" headers={["Transaction","Amount","Phone","Receipt","Status","Created"]} rows={deposits.filter((row)=>`${row.id} ${row.status} ${row.phone_number ?? ""}`.toLowerCase().includes(search.toLowerCase())).map((row)=><tr key={row.id}><td className="px-4 py-3 font-mono-num">{row.id}</td><td className="px-4 py-3 font-bold">{money(row.amount)}</td><td className="px-4 py-3">{row.phone_number || "-"}</td><td className="px-4 py-3">{row.mpesa_receipt_number || "-"}</td><td className="px-4 py-3"><Status status={row.status}/></td><td className="px-4 py-3 text-[var(--text-secondary)]">{new Date(row.created_at).toLocaleString()}</td></tr>)}/>
-              )}
+              {tab === "payments" && (() => {
+                const isCryptoDeposit = (row: DepositRow) =>
+                  row.provider === "nowpayments" || (row.payment_method ?? "").toLowerCase() === "crypto";
+                const mpesaDeposits = deposits.filter((row) => !isCryptoDeposit(row));
+                const cryptoDeposits = deposits.filter((row) => isCryptoDeposit(row));
+                const query = search.toLowerCase();
+                return (
+                  <div className="space-y-3">
+                    <div className="inline-flex rounded-lg border border-[var(--border-main)] bg-[var(--bg-card)] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentTab("mpesa")}
+                        className={`rounded-md px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                          paymentTab === "mpesa"
+                            ? "bg-[var(--gold-primary)] text-[#111318]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        M-Pesa Deposits ({mpesaDeposits.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentTab("crypto")}
+                        className={`rounded-md px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                          paymentTab === "crypto"
+                            ? "bg-[var(--gold-primary)] text-[#111318]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        Crypto Deposits ({cryptoDeposits.length})
+                      </button>
+                    </div>
+
+                    {paymentTab === "mpesa" ? (
+                      <TableCard
+                        title="M-Pesa deposits"
+                        subtitle="PayHero & Safaricom Daraja customer deposits"
+                        headers={["Transaction", "Amount", "Phone", "Receipt", "Status", "Created"]}
+                        rows={mpesaDeposits
+                          .filter((row) =>
+                            `${row.id} ${row.status} ${row.phone_number ?? ""} ${row.mpesa_receipt_number ?? ""}`
+                              .toLowerCase()
+                              .includes(query),
+                          )
+                          .map((row) => (
+                            <tr key={row.id}>
+                              <td className="px-4 py-3 font-mono-num">{row.id}</td>
+                              <td className="px-4 py-3 font-bold">{money(row.amount)}</td>
+                              <td className="px-4 py-3">{row.phone_number || "-"}</td>
+                              <td className="px-4 py-3">{row.mpesa_receipt_number || "-"}</td>
+                              <td className="px-4 py-3"><Status status={row.status} /></td>
+                              <td className="px-4 py-3 text-[var(--text-secondary)]">
+                                {new Date(row.created_at).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                      />
+                    ) : (
+                      <TableCard
+                        title="Crypto deposits"
+                        subtitle="NOWPayments customer deposits"
+                        headers={["Transaction", "Amount (USD)", "Crypto", "Address", "Payment ID", "Status", "Created"]}
+                        rows={cryptoDeposits
+                          .filter((row) =>
+                            `${row.id} ${row.status} ${row.crypto_currency ?? ""} ${row.crypto_address ?? ""} ${row.external_payment_id ?? ""}`
+                              .toLowerCase()
+                              .includes(query),
+                          )
+                          .map((row) => (
+                            <tr key={row.id}>
+                              <td className="px-4 py-3 font-mono-num">{row.id}</td>
+                              <td className="px-4 py-3 font-bold">{money(row.amount)}</td>
+                              <td className="px-4 py-3 font-mono-num">
+                                {row.crypto_amount != null ? `${Number(row.crypto_amount)} ` : ""}
+                                {(row.crypto_currency ?? "-").toUpperCase()}
+                              </td>
+                              <td className="px-4 py-3 font-mono-num max-w-[180px] truncate" title={row.crypto_address ?? ""}>
+                                {row.crypto_address || "-"}
+                              </td>
+                              <td className="px-4 py-3 font-mono-num">{row.external_payment_id || "-"}</td>
+                              <td className="px-4 py-3"><Status status={row.status} /></td>
+                              <td className="px-4 py-3 text-[var(--text-secondary)]">
+                                {new Date(row.created_at).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                      />
+                    )}
+                  </div>
+                );
+              })()}
               {tab === "withdrawals" && (
                 <div className="space-y-3">
                   <MetricCards />

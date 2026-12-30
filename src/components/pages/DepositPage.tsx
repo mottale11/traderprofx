@@ -25,7 +25,7 @@ const METHODS = [
     id: "USDT (TRC20)",
     label: "Crypto (USDT / BTC / ETH)",
     timing: "NOWPayments · 1 confirmation",
-    limits: "$10 - $50,000",
+    limits: "$2 - $50,000",
     fee: "0% Fee",
     icon: <UsdtLogo className="w-10 h-10" />,
     available: true,
@@ -53,7 +53,7 @@ const CRYPTO_OPTIONS = [
 ];
 
 const QUICK_AMOUNTS_MPESA = [25, 50, 100, 250, 500, 1000];
-const QUICK_AMOUNTS_CRYPTO = [15, 25, 50, 100, 250, 500];
+const QUICK_AMOUNTS_CRYPTO = [5, 10, 25, 50, 100, 250];
 
 export const DepositPage: React.FC = () => {
   const {
@@ -78,7 +78,7 @@ export const DepositPage: React.FC = () => {
   const submissionLock = useRef(false);
 
   const isCrypto = selectedMethod === "USDT (TRC20)";
-  const minAmount = isCrypto ? 10 : 2;
+  const minAmount = 2;
   const maxAmount = isCrypto ? 50000 : 2500;
   const quickAmounts = isCrypto ? QUICK_AMOUNTS_CRYPTO : QUICK_AMOUNTS_MPESA;
 
@@ -459,7 +459,7 @@ export const DepositPage: React.FC = () => {
                         min={minAmount}
                         max={maxAmount}
                         step="any"
-                        placeholder="15.00"
+                        placeholder="2.00"
                         value={amountInput}
                         onChange={(e) => setAmountInput(e.target.value)}
                         className="w-full h-11 pl-8 pr-3 rounded-xl bg-[var(--bg-input)] border border-[var(--border-main)] font-mono-num text-[15px] font-bold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--gold-primary)]"

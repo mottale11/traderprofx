@@ -7,7 +7,7 @@ import {
   SUPPORTED_CRYPTO_CODES,
 } from "../_shared/nowpayments.ts";
 
-const MIN_CRYPTO_DEPOSIT_USD = 10;
+const MIN_CRYPTO_DEPOSIT_USD = 2;
 const MAX_CRYPTO_DEPOSIT_USD = 50000;
 
 Deno.serve(async (req) => {
@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
 
     const amount = Number(body.amount);
     if (!Number.isFinite(amount) || amount < MIN_CRYPTO_DEPOSIT_USD || amount > MAX_CRYPTO_DEPOSIT_USD) {
-      return json({ error: "Crypto deposit amount must be between $10 and $50,000 USD." }, 400, req);
+      return json({ error: "Crypto deposit amount must be between $2 and $50,000 USD." }, 400, req);
     }
     const amountUsd = Number(amount.toFixed(2));
 
