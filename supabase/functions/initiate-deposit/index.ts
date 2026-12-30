@@ -143,6 +143,7 @@ Deno.serve(async (req) => {
       })
       .eq("user_id", user.id)
       .eq("status", "pending")
+      .eq("payment_method", "M-Pesa")
       .is("checkout_request_id", null)
       .lt("created_at", orphanCutoff);
 
@@ -151,6 +152,7 @@ Deno.serve(async (req) => {
       .select("id,checkout_request_id,created_at")
       .eq("user_id", user.id)
       .eq("status", "pending")
+      .eq("payment_method", "M-Pesa")
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();

@@ -2,6 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Clock, Copy, Check, AlertTriangle } from "lucide-react";
 import { useTrading } from "../../context/TradingContext";
 import { MpesaLogo, UsdtLogo, VisaLogo } from "../ui/PaymentLogos";
+import trc20Logo from "../../assets/images/TRC20.jpeg";
+import erc20Logo from "../../assets/images/ERC20.jpeg";
+import bitcoinLogo from "../../assets/images/Bitcoin.jpeg";
+import ethereumLogo from "../../assets/images/Ethereum.jpeg";
+import ltcLogo from "../../assets/images/LTC.jpeg";
+import tronLogo from "../../assets/images/tron.jpeg";
+import solanaLogo from "../../assets/images/Solana.jpeg";
+import usdcLogo from "../../assets/images/USDC.jpeg";
 
 const METHODS = [
   {
@@ -34,14 +42,14 @@ const METHODS = [
 ];
 
 const CRYPTO_OPTIONS = [
-  { code: "usdttrc20", label: "USDT", network: "TRC20" },
-  { code: "usdterc20", label: "USDT", network: "ERC20" },
-  { code: "btc", label: "BTC", network: "Bitcoin" },
-  { code: "eth", label: "ETH", network: "Ethereum" },
-  { code: "ltc", label: "LTC", network: "Litecoin" },
-  { code: "trx", label: "TRX", network: "TRON" },
-  { code: "sol", label: "SOL", network: "Solana" },
-  { code: "usdcerc20", label: "USDC", network: "ERC20" },
+  { code: "usdttrc20", label: "USDT", network: "TRC20", logo: trc20Logo },
+  { code: "usdterc20", label: "USDT", network: "ERC20", logo: erc20Logo },
+  { code: "btc", label: "BTC", network: "Bitcoin", logo: bitcoinLogo },
+  { code: "eth", label: "ETH", network: "Ethereum", logo: ethereumLogo },
+  { code: "ltc", label: "LTC", network: "Litecoin", logo: ltcLogo },
+  { code: "trx", label: "TRX", network: "TRON", logo: tronLogo },
+  { code: "sol", label: "SOL", network: "Solana", logo: solanaLogo },
+  { code: "usdcerc20", label: "USDC", network: "ERC20", logo: usdcLogo },
 ];
 
 const QUICK_AMOUNTS_MPESA = [25, 50, 100, 250, 500, 1000];
@@ -260,6 +268,23 @@ export const DepositPage: React.FC = () => {
   };
 
   const recentDeposits = transactions.filter((t) => t.type === "deposit").slice(0, 5);
+  const formatDepositLabel = (raw?: string) => {
+    const label = (raw ?? "").trim();
+    if (!label || /daraja|safaricom|m-?pesa/i.test(label)) {
+      return "M-Pesa deposit confirmed";
+    }
+    if (/nowpayments/i.test(label)) {
+      return label.replace(/Verified\s+NOWPayments/i, "Crypto deposit").replace(/\s+deposit$/i, " confirmed");
+    }
+    return label;
+  };
+  const formatCryptoFailureReason = (reason: string | null) => {
+    if (!reason) return null;
+    if (/m-?pesa|daraja|stk/i.test(reason)) {
+      return "Network confirmation was not received. Please try again.";
+    }
+    return reason;
+  };
   const selectedCryptoMeta = CRYPTO_OPTIONS.find((c) => c.code === selectedCrypto) ?? CRYPTO_OPTIONS[0];
   const cryptoReceiptMeta = cryptoReceipt
     ? CRYPTO_OPTIONS.find((c) => c.code === cryptoReceipt.payCurrency)
@@ -400,14 +425,21 @@ export const DepositPage: React.FC = () => {
                             key={opt.code}
                             type="button"
                             onClick={() => setSelectedCrypto(opt.code)}
-                            className={`px-3 py-2 rounded-lg border text-left transition-colors ${
+                            className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-left transition-colors ${
                               active
                                 ? "bg-[var(--gold-tint)] border-[var(--gold-primary)] text-[var(--gold-primary)]"
                                 : "bg-[var(--bg-input)] border-[var(--border-main)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             }`}
                           >
-                            <div className="text-[12px] font-bold">{opt.label}</div>
-                            <div className="text-[10px] opacity-75">{opt.network}</div>
+                            <img
+                              src={opt.logo}
+                              alt={`${opt.label} ${opt.network} logo`}
+                              className="w-7 h-7 rounded-full object-cover shrink-0 border border-[var(--border-subtle)] bg-white"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-bold leading-tight">{opt.label}</div>
+                              <div className="text-[10px] opacity-75 leading-tight">{opt.network}</div>
+                            </div>
                           </button>
                         );
                       })}
@@ -632,7 +664,9 @@ export const DepositPage: React.FC = () => {
                   <div className="text-[11px] text-[var(--text-secondary)]">Ref: {cryptoReceipt.receiptNumber}</div>
                 )}
                 {cryptoReceipt.failureReason && (
-                  <div className="text-[11px] text-[var(--text-secondary)]">{cryptoReceipt.failureReason}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {formatCryptoFailureReason(cryptoReceipt.failureReason)}
+                  </div>
                 )}
                 {cryptoReceipt.status === "completed" && (
                   <div className="text-[11px] text-[var(--text-secondary)]">Your USD wallet has been credited.</div>
@@ -705,7 +739,7 @@ export const DepositPage: React.FC = () => {
                     >
                       <div>
                         <div className="font-medium text-[var(--text-primary)]">
-                          {tx.method ?? "Deposit"}
+                          {formatDepositLabel(tx.method ?? tx.description)}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
                           {new Date(tx.timestamp).toLocaleTimeString()}

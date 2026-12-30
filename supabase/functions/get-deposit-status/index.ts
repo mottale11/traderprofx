@@ -81,6 +81,7 @@ Deno.serve(async (req) => {
         .select(DEPOSIT_COLUMNS)
         .eq("user_id", user.id)
         .eq("status", "pending")
+        .eq("payment_method", "M-Pesa")
         .order("created_at", { ascending: false })
         .limit(1);
       if (error) return json({ error: "Unable to check deposit status." }, 500, req);
@@ -326,7 +327,8 @@ Deno.serve(async (req) => {
           .from("deposits")
           .update({ status: "failed", failure_reason: "M-Pesa prompt did not start." })
           .eq("id", deposit.id)
-          .eq("status", "pending");
+          .eq("status", "pending")
+          .eq("payment_method", "M-Pesa");
         const { data: refreshed } = await fetchDepositById(client, deposit.id, user.id);
         if (refreshed) deposit = refreshed;
       }
